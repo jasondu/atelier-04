@@ -777,24 +777,34 @@ async function identifyPhoto(){
   identifying=true
   status.textContent='正在识别单品…'
   resetFallback()
+  let stage='上传照片'
   async function post(path,body) {
     const response=await fetch(base+'/api/'+path,{method:'POST',redirect:'error',
-      signal:AbortSignal.timeout(35000),headers:{'Content-Type':'application/json','X-Kie-Api-Key':token},
+      signal:AbortSignal.timeout(55000),headers:{'Content-Type':'application/json','X-Kie-Api-Key':token},
       body:JSON.stringify(body)})
-    if(!response.ok) throw Error()
-    return response.json()
+    const data=await response.json().catch(()=>null)
+    if(!response.ok || !data) {
+      const reason=data?.error
+      if(reason==='照片不可用') photoUpload=null
+      const safe=typeof reason==='string' && /^(Kie [0-9 ]{0,7}|识别|照片)[一-龥]{1,20}$/.test(reason)
+      throw Object.assign(Error(),{detail:safe?reason:'HTTP '+response.status})
+    }
+    return data
   }
   try {
     const url=await outfitURL(pad.toDataURL('image/jpeg',.92),base,token,body=>post('upload',body))
     if(ticket!==draftVersion) return
+    stage='识别服装'
     const {items}=await post('atelier/inspect',{imageUrl:url})
     if(ticket!==draftVersion) return
+    stage='读取清单'
     if(!items.length) {status.textContent='未识别到衣服，可手动添加。';return}
     pieces.textContent=''
     for(const item of items) addRow(item.kind,item.label)
     status.textContent='已识别 '+items.length+' 件，已全部勾选，可修改或取消。'
-  } catch {
-    if(ticket===draftVersion) status.textContent='识别暂不可用，可重试或手动补充。'
+  } catch(error) {
+    const reason=error.detail||(error.name==='TimeoutError'?'请求超时':stage==='读取清单'?'清单格式异常':'网络异常')
+    if(ticket===draftVersion) status.textContent=stage+'失败 · '+reason+'。可重试或手动补充。'
   } finally {
     if(ticket===draftVersion) {identifying=false;estimate()}
   }
