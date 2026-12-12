@@ -257,6 +257,7 @@ function wear(item) {
   if(!reduceMotion.matches) $('#look').animate([{clipPath:'inset(0 0 100%)',filter:'brightness(3)'},{clipPath:'inset(0)',filter:'none'}],480)
 }
 const rack=$('#rack')
+const add=$('#add')
 const items=new WeakMap()
 const reduceMotion=matchMedia('(prefers-reduced-motion: reduce)')
 const clamp=(v,max)=>Math.max(-max,Math.min(max,v))
@@ -284,8 +285,10 @@ function lineUp(center=false) {
   const count=Math.min(7,buttons.length)
   if(dots.childElementCount!==count) dots.replaceChildren(...Array.from({length:count},()=>document.createElement('i')))
   Array.from(dots.children).forEach((dot,i)=>dot.classList.toggle('active',i===Math.round(active*(count-1)/Math.max(1,buttons.length-1))))
-  if(center && distance>1 && !drag && !glide) {
-    rack.scrollTo({left:nearest.offsetLeft+(nearest.offsetWidth-rack.clientWidth)/2,behavior:reduceMotion.matches?'instant':'smooth'})
+  if(center && !drag && !glide) {
+    // Keep the start of the strip reachable even between two snap points.
+    const left=rack.scrollLeft<=distance ? 0 : nearest.offsetLeft+(nearest.offsetWidth-rack.clientWidth)/2
+    if(Math.abs(left-rack.scrollLeft)>1) rack.scrollTo({left,behavior:reduceMotion.matches?'instant':'smooth'})
   }
 }
 function settle() {
@@ -309,7 +312,7 @@ function tickRail(now) {
   lastScroll=rack.scrollLeft
   spring(swing,reduceMotion.matches?0:clamp(delta/dt*.004,5),dt)
   lineUp()
-  for(const node of rack.querySelectorAll('.item canvas')) {
+  for(const node of rack.querySelectorAll('.item canvas, #emptyHook')) {
     const weight=items.get(node.parentElement)?.weight||1
     node.style.transform=swing.angle?'rotate('+swing.angle*weight+'deg)':''
   }
@@ -328,9 +331,10 @@ rack.addEventListener('scroll',()=>{wakeRail();settle()},{passive:true})
 rack.onpointerdown=e=>{
   if(!e.isPrimary || e.button || shooting || drag || !worn) return
   // The visible sleeve can extend across the neighbouring button.
+  const extract=e.target.closest('button')===add
   const target=e.target.closest('.item')
   const candidates=Array.from(rack.querySelectorAll('.item')).sort((a,b)=>b.style.zIndex-a.style.zIndex)
-  const hit=candidates.find(button=>{
+  const hit=!extract && candidates.find(button=>{
     const thumb=button.firstChild, box=thumb.getBoundingClientRect()
     const x=(e.clientX-box.left)/box.width, y=(e.clientY-box.top)/box.height
     if(x<0 || x>=1 || y<0 || y>=1) return false
@@ -339,9 +343,9 @@ rack.onpointerdown=e=>{
   const hook=target && e.clientY<target.getBoundingClientRect().top+44
   const b=hit||(hook||!candidates.length?target:null)
   if(b?.disabled) return
-  if(!target && e.target.closest('button')) return
+  if(!extract && !target && e.target.closest('button')) return
   const rect=(b?.firstChild||b)?.getBoundingClientRect()
-  drag={id:e.pointerId,b,x:e.clientX,y:e.clientY,scroll:rack.scrollLeft,
+  drag={id:e.pointerId,b,extract,x:e.clientX,y:e.clientY,scroll:rack.scrollLeft,
     time:e.timeStamp,v:0,dx:0,dy:0,angle:0,speed:0,stop:Math.abs(glide)>80,
     left:rect && rect.left+rect.width/2,top:rect && rect.top+rect.height*.18,
     width:rect && rect.width*(items.get(b)?.span||234)/240}
@@ -400,6 +404,7 @@ function endRail(e) {
     }
     if(!apply) paint()
   }
+  if(released && d.extract && !d.mode && !d.stop && !add.disabled) add.click()
   if(apply) wear(items.get(d.b))
   if(d.mode==='scroll') settle()
   wakeRail()
@@ -472,9 +477,9 @@ function hang(item, first=false) {
   }
   refresh()
   if (first) {
-    rack.prepend(b)
+    add.after(b)
     if(!drag && item.pending) rack.scrollLeft=0
-    else if(!drag) rack.scrollLeft+=b.offsetWidth
+    else if(!drag && rack.scrollLeft>0) rack.scrollLeft+=b.offsetWidth
   } else $('#rack').append(b)
   items.set(b,item)
   item.refresh=refresh
@@ -526,7 +531,9 @@ $('#file').onchange=async e=>{
   finally { URL.revokeObjectURL(url) }
 }
 document.querySelectorAll('.close').forEach(b=>b.onclick=()=>b.parentNode.close())
-$('#add').onclick=()=>{
+add.onclick=e=>{
+  // Pointer taps are dispatched by endRail. Preserve keyboard activation.
+  if(e?.detail) return
   cancelRail()
   if(!worn) return toast('正在准备工作室')
   $('#drape').disabled=!enabled()||!hanger
@@ -1187,7 +1194,7 @@ function exportPoster() {
     setTimeout(()=>URL.revokeObjectURL(a.href),30000)
   },'image/png')
 }
-// The empty hanger stays on the rail when the garment strip scrolls.
+// The first slot scrolls with the strip but cannot be worn.
 function drawEmptyHook() {
   const node=$('#emptyHook'), c=ctx(node)
   c.clearRect(0,0,360,270)
@@ -1239,8 +1246,6 @@ Promise.all([optional('sunroom.png'),optional('muse.png'),optional('collection.p
   function align() {
     drawEmptyHook()
     for(const b of rack.querySelectorAll('.item')) items.get(b).refresh()
-    const b=worn.button
-    rack.scrollLeft=b.offsetLeft+(b.offsetWidth-rack.clientWidth)/2
     lastScroll=rack.scrollLeft
     lineUp()
   }

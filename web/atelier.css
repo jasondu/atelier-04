@@ -9,8 +9,8 @@ header strong{font:500 clamp(13px,3.9vw,21px) monospace;letter-spacing:.02em}
 #rail:before{top:10px;height:9px;background:linear-gradient(#544a3e,#ad9f8a 16%,#786f62 38%,#ded6c8 66%,#928777 80%,#51493f);box-shadow:0 3px 7px #271d1436}
 #rail:after{content:"";position:absolute;right:12%;bottom:calc(100% - 10px);height:calc(var(--top) - 15px);width:4px;background:linear-gradient(90deg,#40382e,#baa997,#473d33);pointer-events:none}
 #rail{--slot:clamp(84px,24vw,122px)}
-#rack{margin-left:var(--slot);padding:0 calc((100% - var(--slot) - var(--span))/2);gap:0;position:relative;mask-image:linear-gradient(to right,transparent,#000 14px);-webkit-mask-image:linear-gradient(to right,transparent,#000 14px)}
-#add{position:absolute;left:0;top:0;width:var(--slot);padding:0;display:grid;justify-items:center;touch-action:manipulation;letter-spacing:0;color:#393229}
+#rack{padding:0 calc((100% - var(--span))/2) 0 0;gap:0;position:relative;overflow-anchor:none}
+#add{position:relative;flex:none;width:var(--slot);height:fit-content;margin-right:calc(var(--span)*.48);padding:0;display:grid;grid-template-columns:100%;justify-items:center;touch-action:none;letter-spacing:0;color:#393229;z-index:1001}
 #emptyHook{width:100%;height:auto;filter:drop-shadow(-1px 3px 2px #37271938);transform-origin:50% 14px}
 #extractTip{position:relative;margin-top:5px;padding:6px 8px;border-radius:20px;font:500 11px/1.25 system-ui;white-space:nowrap;background:#fffaf0a6;box-shadow:inset 0 0 0 1px #fff6,0 3px 10px #37271910;backdrop-filter:blur(8px)}
 #extractTip:before{content:"";position:absolute;bottom:100%;left:50%;border:4px solid transparent;border-bottom-color:#fffaf0a6}
