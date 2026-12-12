@@ -44,12 +44,19 @@ async function route(request, env) {
     endpoint = 'recordInfo?taskId=' + encodeURIComponent(id)
   } else {
     if (typeof body?.prompt !== 'string' || !body.prompt.trim() || body.prompt.length > 2000) return invalid()
-    if (typeof body.imageUrl !== 'string' || !body.imageUrl.startsWith('https://' + url.host + '/image/') ||
-        !/^[a-f0-9-]{36}$/.test(body.imageUrl.slice(url.origin.length + 7))) return invalid()
+    const mode = body.mode ?? 'garment'
+    const count = {garment:1, fitting:2, studio:3}[mode]
+    const refs = body.imageUrls ?? [body.imageUrl]
+    if (!Array.isArray(refs) || refs.length !== count || refs.some(ref =>
+      typeof ref !== 'string' || !ref.startsWith(url.origin + '/image/') ||
+      !/^[/]image[/][a-f0-9-]{36}$/.test(ref.slice(url.origin.length))
+    )) return invalid()
     endpoint = 'createTask'
     init.method = 'POST'
     init.body = JSON.stringify({ model: 'nano-banana-3', input: {
-      prompt: body.prompt, image_input: [body.imageUrl], aspect_ratio: '1:1'
+      prompt: body.prompt, image_input: refs,
+      aspect_ratio: mode === 'garment' ? '1:1' : '9:16',
+      ...(mode === 'fitting' ? {background:'transparent', output_format:'png'} : {})
     } })
   }
   const response = await fetch(jobs + endpoint, init)
