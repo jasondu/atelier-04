@@ -126,12 +126,20 @@ function sample(color, art) {
   c.stroke(shape)
   return image
 }
+let dressed=false
 let pose = 0, room = 0, worn, magnetic = false, shooting = false
 let anchor, scale
 const layers = [$('#person'),$('#look')]
 const scene=$('#scene')
 function background(c,w,h,index=room) {
-  c.drawImage(rooms[index],0,0,w,h)
+  const image=rooms[index]
+  if(index===0 && image.naturalWidth && w/h>.65) {
+    const width=h*image.width/image.height
+    // Stretch the quiet wall only, retaining the proportions of the window.
+    const wall=image.width*.58
+    c.drawImage(image,0,0,wall,image.height,0,0,w-width*.42+1,h)
+    c.drawImage(image,wall,0,image.width-wall,image.height,w-width*.42,0,width*.42,h)
+  } else c.drawImage(image,0,0,w,h)
 }
 let renderedRoom=-1
 function paintBackground() {
@@ -156,6 +164,16 @@ function figure(c,x,y,k,clothes) {
   if (person) {
     const layer=fit || person.layer
     if (!clothes) {
+      c.save()
+      c.translate(-72,-12)
+      c.rotate(.14)
+      c.scale(145,14)
+      const cast=c.createRadialGradient(0,0,0,0,0,1)
+      cast.addColorStop(0,'#39261839')
+      cast.addColorStop(1,'#39261800')
+      c.fillStyle=cast
+      c.fillRect(-1,-1,2,2)
+      c.restore()
       // Broad ambient occlusion plus a denser contact patch under each sole.
       for(const [offset,radius,depth,weight] of [[0,105,13,.14],[-29,33,6,.32],[29,33,6,.32]]) {
         c.save()
@@ -170,11 +188,12 @@ function figure(c,x,y,k,clothes) {
       }
       const width=Math.min(350,500*layer.width/layer.height)
       c.drawImage(layer,-width/2,-500,width,500)
-    } else if (!fit) {
+    } else if (!fit && dressed) {
       c.shadowColor='#23180f38'
       c.shadowBlur=4*k
       c.shadowOffsetY=3*k
-      c.drawImage(worn.image,-76,-420,152,152)
+      const width=worn.fitWidth||164
+      c.drawImage(worn.image,-width/2,-418,width,width*worn.image.height/worn.image.width)
     }
   } else if (!clothes) c.drawImage(models[pose],-120,-500)
   else {
@@ -186,8 +205,8 @@ function figure(c,x,y,k,clothes) {
 }
 function paint(sceneOnly=false) {
   const w = main.clientWidth, h = main.clientHeight
-  const floor = $('aside').offsetTop-14
-  scale = Math.min((floor - (shooting ? (90+h*.128) : rack.parentElement.offsetTop+rack.offsetHeight+12))/510,w/260)
+  const floor = shooting ? $('aside').offsetTop-14 : $('#quickSave').parentElement.offsetTop-16
+  scale = Math.min((floor - (shooting ? (90+h*.128) : rack.parentElement.offsetTop+rack.offsetHeight+28))/510,w/260)
   scale = Math.max(.25,scale)
   anchor = {x:w/2,y:floor-421*scale}
   paintBackground()
@@ -231,6 +250,7 @@ function paint(sceneOnly=false) {
 }
 function wear(item) {
   document.querySelectorAll('.item').forEach(el=>el.setAttribute('aria-pressed',String(el===item.button)))
+  dressed=true
   worn = item
   preview()
   if(enabled()) renderAI()
@@ -246,6 +266,31 @@ function spring(body,target,dt) {
   body.speed+=((target-body.angle)*150-15*body.speed)*dt
   body.angle=clamp(body.angle+body.speed*dt,7)
   if(!target && Math.abs(body.angle)+Math.abs(body.speed)<.05) body.angle=body.speed=0
+}
+let snapTimer
+function lineUp(center=false) {
+  const buttons=Array.from(rack.querySelectorAll('.item'))
+  const mid=rack.scrollLeft+rack.clientWidth/2
+  let nearest, distance=Infinity
+  for(const b of buttons) {
+    const delta=b.offsetLeft+b.offsetWidth/2-mid
+    if(Math.abs(delta)<distance) { nearest=b; distance=Math.abs(delta) }
+    const focus=Math.max(0,1-Math.abs(delta)/b.offsetWidth)
+    b.style.zIndex=String(1000-Math.round(Math.abs(delta)))
+    b.firstChild.style.scale=String(1+.14*focus)
+  }
+  if(!nearest) return
+  const dots=$('#dots'), active=buttons.indexOf(nearest)
+  const count=Math.min(7,buttons.length)
+  if(dots.childElementCount!==count) dots.replaceChildren(...Array.from({length:count},()=>document.createElement('i')))
+  Array.from(dots.children).forEach((dot,i)=>dot.classList.toggle('active',i===Math.round(active*(count-1)/Math.max(1,buttons.length-1))))
+  if(center && distance>1 && !drag && !glide) {
+    rack.scrollTo({left:nearest.offsetLeft+(nearest.offsetWidth-rack.clientWidth)/2,behavior:reduceMotion.matches?'instant':'smooth'})
+  }
+}
+function settle() {
+  clearTimeout(snapTimer)
+  snapTimer=setTimeout(()=>lineUp(true),115)
 }
 function wakeRail() {
   if(!frame) frame=requestAnimationFrame(tickRail)
@@ -263,29 +308,43 @@ function tickRail(now) {
   const delta=rack.scrollLeft-lastScroll
   lastScroll=rack.scrollLeft
   spring(swing,reduceMotion.matches?0:clamp(delta/dt*.004,5),dt)
+  lineUp()
   for(const node of rack.querySelectorAll('.item canvas')) {
-    node.style.transform=swing.angle?'rotate('+swing.angle+'deg)':''
+    const weight=items.get(node.parentElement)?.weight||1
+    node.style.transform=swing.angle?'rotate('+swing.angle*weight+'deg)':''
   }
   if(drag?.ghost) {
     const d=drag
     spring(d,magnetic||reduceMotion.matches?0:clamp(-d.v*.005,6),dt)
     d.v*=Math.exp(-9*dt)
-    const size=d.width+(185*scale-d.width)*Math.min(1,Math.max(0,d.dy/110))
+    const size=d.width+((items.get(d.b)?.fitWidth||164)*scale-d.width)*Math.min(1,Math.max(0,d.dy/110))
     const x=magnetic?anchor.x:d.left+d.dx
     const y=magnetic?anchor.y:d.top+d.dy
     d.ghost.style.transform='translate3d('+(x-d.width/2)+'px,'+y+'px,0) rotate('+d.angle+'deg) scale('+size/d.width+')'
   }
   if(glide || swing.angle || swing.speed || drag?.ghost) wakeRail()
 }
-rack.addEventListener('scroll',wakeRail,{passive:true})
+rack.addEventListener('scroll',()=>{wakeRail();settle()},{passive:true})
 rack.onpointerdown=e=>{
   if(!e.isPrimary || e.button || shooting || drag || !worn) return
-  const b=e.target.closest('.item')
-  if(!b && e.target.closest('button')) return
-  const rect=b?.getBoundingClientRect()
+  // The visible sleeve can extend across the neighbouring button.
+  const target=e.target.closest('.item')
+  const candidates=Array.from(rack.querySelectorAll('.item')).sort((a,b)=>b.style.zIndex-a.style.zIndex)
+  const hit=candidates.find(button=>{
+    const thumb=button.firstChild, box=thumb.getBoundingClientRect()
+    const x=(e.clientX-box.left)/box.width, y=(e.clientY-box.top)/box.height
+    if(x<0 || x>=1 || y<0 || y>=1) return false
+    return ctx(thumb).getImageData(Math.floor(x*thumb.width),Math.floor(y*thumb.height),1,1).data[3]>55
+  })
+  const hook=target && e.clientY<target.getBoundingClientRect().top+44
+  const b=hit||(hook||!candidates.length?target:null)
+  if(b?.disabled) return
+  if(!target && e.target.closest('button')) return
+  const rect=(b?.firstChild||b)?.getBoundingClientRect()
   drag={id:e.pointerId,b,x:e.clientX,y:e.clientY,scroll:rack.scrollLeft,
     time:e.timeStamp,v:0,dx:0,dy:0,angle:0,speed:0,stop:Math.abs(glide)>80,
-    left:rect && rect.left+rect.width/2,top:rect && rect.top+rect.height*.216,width:rect?.width}
+    left:rect && rect.left+rect.width/2,top:rect && rect.top+rect.height*.18,
+    width:rect && rect.width*(items.get(b)?.span||234)/240}
   glide=0
   rack.setPointerCapture(e.pointerId)
 }
@@ -304,11 +363,13 @@ rack.onpointermove=e=>{
     rack.scrollLeft=d.scroll-dx
   } else {
     if(!d.ghost) {
-      d.ghost=canvas(600,600)
-      ctx(d.ghost).drawImage(items.get(d.b).image,0,0,600,600)
+      const image=items.get(d.b).image
+      d.ghost=canvas(image.width,image.height)
+      ctx(d.ghost).drawImage(image,0,0)
       d.ghost.id='ghost'
       Object.assign(d.ghost.style,{width:d.width+'px',left:'0',top:'0',transform:'translateY(-200%)'})
       document.body.append(d.ghost)
+      if(!reduceMotion.matches) d.b.animate([{translate:'0 0',opacity:1},{translate:'0 -8px',rotate:'-3deg',opacity:.7},{translate:'0 0',opacity:.2}],170)
       d.b.style.opacity='.2'
     }
     const near=dy>=16 && (e.clientY>=anchor.y+30*scale ||
@@ -340,6 +401,7 @@ function endRail(e) {
     if(!apply) paint()
   }
   if(apply) wear(items.get(d.b))
+  if(d.mode==='scroll') settle()
   wakeRail()
 }
 rack.onpointerup=rack.onpointercancel=rack.onlostpointercapture=endRail
@@ -363,24 +425,43 @@ function hang(item, first=false) {
   const b = document.createElement('button')
   item.button=b
   b.className = 'item'
-  b.setAttribute('aria-pressed',String(worn===item))
+  b.setAttribute('aria-pressed',String(dressed && worn===item))
   b.setAttribute('aria-label',item.name)
-  const thumb = canvas(240,320)
+  const thumb = canvas(360,576)
   b.append(thumb)
   function refresh() {
     const c = ctx(thumb)
-    c.clearRect(0,0,240,320)
+    c.clearRect(0,0,360,576)
+    c.save()
+    c.scale(1.5,1.5)
     if(hanger) {
       c.imageSmoothingQuality='high'
-      c.drawImage(hanger,0,0,1296,256,25,13,190,50)
-      c.drawImage(hanger,0,256,1296,400,25,63,190,59)
+      // The open tip disappears behind the cylinder. Only the near arc crosses it.
+      const railY=14*384/(rack.offsetHeight||240)
+      const y=railY-10
+      c.save()
+      c.beginPath()
+      c.rect(118,0,122,384)
+      c.rect(0,0,118,y+5)
+      c.clip()
+      c.shadowColor='#271908a6'
+      c.shadowBlur=2
+      c.shadowOffsetX=-1
+      c.drawImage(hanger,0,0,1296,256,33,y,174,64-y)
+      c.restore()
+      // The ends are inside the shoulders, including on narrow coats.
+      const shoulders=item.span===192?93:116
+      c.drawImage(hanger,0,256,1296,400,120-shoulders/2,63,shoulders,61)
     } else {
       // Keep the rail usable if the photo fails to load.
       c.strokeStyle='#393530'
       c.lineWidth=4
       c.stroke(new Path2D('M107 25 C107 0 147 7 128 32 L120 42 V52 L39 87 H201 L120 52'))
     }
-    c.drawImage(item.image,0,69,240,240)
+    const cloth=item.hanging||item.image
+    const width=Math.min(item.span||234,278*cloth.width/cloth.height)
+    c.drawImage(cloth,120-width/2,69,width,width*cloth.height/cloth.width)
+    c.restore()
     if(item.sourceId) b.dataset.cloud=item.sourceId
     b.disabled = !!item.pending
     b.classList.toggle('pending',b.disabled)
@@ -392,9 +473,12 @@ function hang(item, first=false) {
   refresh()
   if (first) {
     $('#add').after(b)
-    if(!drag) rack.scrollLeft=0
+    if(!drag && item.pending) rack.scrollLeft=0
+    else if(!drag) rack.scrollLeft+=b.offsetWidth
   } else $('#rack').append(b)
   items.set(b,item)
+  item.refresh=refresh
+  wakeRail()
   b.onclick=e=>{if (!e.detail && !shooting) wear(item)}
   return refresh
 }
@@ -442,7 +526,18 @@ $('#file').onchange=async e=>{
   finally { URL.revokeObjectURL(url) }
 }
 document.querySelectorAll('.close').forEach(b=>b.onclick=()=>b.parentNode.close())
-$('#sketch').onclick=$('#add').onclick=()=>$('#desk').showModal()
+$('#sketch').onclick=$('#add').onclick=()=>{
+  if(!worn) return toast('正在准备工作室')
+  $('#drape').disabled=!enabled()||!hanger
+  $('#desk').showModal()
+}
+function menu(open) {
+  $('#menu').hidden=!open
+  $('#options').setAttribute('aria-expanded',String(open))
+}
+$('#options').onclick=()=>menu($('#menu').hidden)
+main.addEventListener('click',e=>{if(!e.target.closest('#options')) menu(false)})
+window.addEventListener('keydown',e=>{if(e.key==='Escape') menu(false)})
 const settings=$('#settings')
 let key=localStorage.getItem('atelier.key')||''
 let worker=localStorage.getItem('atelier.worker')||window.ATELIER_WORKER||''
@@ -532,14 +627,14 @@ const results=new Map()
 const progress=$('#progress'), save=$('#save')
 const enabled=()=>!!(key && worker)
 const poseText=['facing camera standing straight','body turned 45 degrees, face toward camera','walking forward mid-stride, relaxed arms']
-const roomText=['sunlit limestone studio with diagonal shadows','minimal modern art gallery with a rust-red abstract painting','backstage studio with dark curtains and practical lights']
+const roomText=['warm limestone studio with right-side window blinds, soft afternoon sunlight across plaster and pale stone floor','minimal modern art gallery with a rust-red abstract painting','backstage studio with dark curtains and practical lights']
 function pattern(item) {
-  const cut=item.sourceId?.startsWith('atelier-top-')
+  const cut=item.sourceId?.startsWith('atelier-top-') || item.sourceId==='atelier-collection-v2-5'
     ? 'This is a SHORT SLEEVE T-shirt. Cuffs end at mid upper arm above both elbows. Both elbows and forearms must remain bare. No three-quarter or long sleeves, no rolled cuffs.'
     : 'Read the sleeve endpoints in image 2 relative to shoulder, elbow and wrist. Reproduce the same length precisely, including sleeveless designs.'
   return cut+' Image 2 controls the pattern even if other references disagree. Lock neckline depth and shape, shoulder seams, sleeve opening, hem position, fit and fabric weave, weight and finish. Only natural folds and perspective may change. Do not tuck or restyle the garment.'
 }
-const preserve='Single photorealistic full-length fashion photo, head and shoes entirely visible with margins. Image 1 is the immutable adult model identity: match facial features, hair, skin tone, body proportions, hands and shoes. Image 2 is the exact garment: preserve cut, seams, pattern, graphics, color, texture and length. No added accessories, captions, other people or collage.'
+const preserve='Single photorealistic full-length fashion photo, head and feet entirely visible with margins. Image 1 is the immutable adult model identity: match facial features, hair, skin tone, body proportions, hands and footwear or bare feet. Soft window light from camera right. Image 2 is the exact garment: preserve cut, seams, pattern, graphics, color, texture and length. No added accessories, captions, other people or collage.'
 function jpeg(img) {
   const k=Math.min(1,1600/Math.max(img.width,img.height))
   const out=canvas(Math.round(img.width*k),Math.round(img.height*k))
@@ -565,6 +660,7 @@ function whiteMatte(img) {
   return out
 }
 function feedback(message,action=null) {
+  $('aside').classList.toggle('idle',!shooting && !action && message.includes('下拉'))
   progress.hidden=!message
   progress.textContent=message
   progress.disabled=!action
@@ -601,6 +697,7 @@ function cached(record,id,run) {
 }
 async function renderAI(studioShot=false,force=false) {
   if(!enabled() || !person || !worn) return
+  dressed=true
   const ticket=++version, item=worn, base=worker, token=key, id=pose+'-'+room
   const setting=poseText[pose]+', '+roomText[room]
   if(!results.has(item)) results.set(item,{shots:new Map(),pending:new Map()})
@@ -664,15 +761,22 @@ async function renderAI(studioShot=false,force=false) {
 }
 function switchPerson(img) {
   person=img
-  person.layer=whiteMatte(img)
+  person.layer=img===original?original.layer:whiteMatte(img)
   results.clear()
   $('#identity').textContent=img===original?'默认 · AI 写实模特':'已选择真人照片 · 本次会话'
   $('#modelDialog').close()
   preview()
   if(enabled()) feedback('确认上传并试穿 ↗',()=>renderAI())
 }
-$('#modelBtn').onclick=()=>$('#modelDialog').showModal()
-$('#resetModel').onclick=()=>switchPerson(original)
+$('#modelBtn').onclick=()=>worn?$('#modelDialog').showModal():toast('正在准备工作室')
+$('#resetModel').onclick=()=>original && switchPerson(original)
+$('#classic').onclick=async()=>{
+  const classic=await optional('model.png')
+  if(!classic) return toast('暂时无法加载经典模特')
+  classic.sourceId='atelier-model-v1'
+  switchPerson(classic)
+  $('#identity').textContent='经典模特 · 可复用旧版试穿'
+}
 $('#portrait').onchange=async e=>{
   const file=e.target.files[0]
   if(!file) return
@@ -696,16 +800,20 @@ async function recoverJobs() {
   for(const name of Object.keys(localStorage)) {
     if(!name.startsWith(prefix)) continue
     const id=name.slice(prefix.length)
-    if(!/^(garment|studio|fitting)-[a-f0-9]{64}$/.test(id)) continue
+    if(!/^(garment|hanging|studio|fitting)-[a-f0-9]{64}$/.test(id)) continue
     try {
       const result=await job(id.split('-')[0],null,'',worker,key,id)
       if(result && !result.unsaved) {
         recovered++
+        if(id.startsWith('hanging-')) {
+          const item=items.get(rack.querySelector('[data-cloud="'+id.slice(8)+'"]'))
+          if(item) { item.hanging=await cutout(result); item.refresh() }
+        }
         if(id.startsWith('garment-')) {
           const sourceId=id.slice(8)
           if(!rack.querySelector('[data-cloud="'+sourceId+'"]')) {
             const image=await cutout(result)
-            if(!rack.querySelector('[data-cloud="'+sourceId+'"]')) hang({image,sourceId,name:'Studio / '+sourceId.slice(0,6)},true)
+            if(!rack.querySelector('[data-cloud="'+sourceId+'"]')) restoreItem(image,sourceId)
           }
         }
       }
@@ -792,7 +900,34 @@ async function job(mode,images,prompt,base,token,cacheId,force=false,onMiss=()=>
   }
   return requests.get(slot)
 }
+// Separate display-only drape. Restoring a wardrobe never starts a paid job.
+function restoreItem(image,sourceId) {
+  const item={image,sourceId,name:'Studio / '+sourceId.slice(0,6)}
+  hang(item,true)
+  fetch(worker+'/api/atelier/cache?cache=hanging-'+sourceId,{
+    headers:{'X-Kie-Api-Key':key},redirect:'error',signal:AbortSignal.timeout(20000)
+  }).then(async response=>{
+    if(response.status!==200) return
+    item.hanging=await cutout(await response.blob())
+    item.refresh()
+  }).catch(()=>{})
+}
+async function hangingView(item,base,token) {
+  const prompt='Image 1 is the exact garment. Photograph it hanging naturally on the invisible support of the wire hanger in image 2. Keep neckline, fabric grain, seams, color, actual sleeve length and hem. Realistic shoulder tension, gravity folds, sleeves down. Camera straight on, soft daylight from the right. Single entire garment centered, collar at top. Transparent background, absolutely no hanger, wire, hook, shadow, human, rack or text visible.'
+  const blob=await job('hanging',[jpeg(item.image),jpeg(hanger)],prompt,base,token,'hanging-'+item.sourceId)
+  item.hanging=await cutout(blob)
+  item.refresh()
+  if(blob.unsaved) toast('悬挂图仅本页可用')
+}
+let generating=false
 $('#generate').onclick=async()=>{
+  if(generating) return
+  const drape=$('#drape').checked && enabled() && !!hanger
+  const base=worker,token=key
+  generating=true
+  $('#generate').disabled=true
+  $('#sketch').classList.add('busy')
+  if(hasArt) study(pad)
   const name=$('#spec').value.trim()||'Custom study'
   const item={name,image:sample('#b95331',hasArt?pad:null),pending:true}
   const data=pad.toDataURL('image/jpeg',.92)
@@ -805,13 +940,27 @@ $('#generate').onclick=async()=>{
       toast('正在查找或生成服装')
       item.image=await cutout(await job('garment',[data],
         `Design a garment from this reference: ${name}. Front view, symmetrical flat lay, collar centered at top, sleeves pointing down, fill square. Preserve sleeve length, neck opening, silhouette, hem, texture and trim from reference. Only the garment, transparent alpha background, no shadows, person, hanger or text.`,worker,key,'garment-'+item.sourceId))
+      item.pending=false
+      refresh()
+      if(drape && hanger) {
+        toast('已入轨 · 正在生成悬挂细节')
+        try { await hangingView(item,base,token) }
+        catch { toast('悬挂图暂不可用 · 单品仍可试穿'); return }
+      }
       toast('新衣已入轨')
     } else {
       await wait(500)
       toast('本地演示 · 已挂入衣轨')
     }
   } catch { delete item.sourceId; toast('生成失败 · 已保留本地试穿稿') }
-  finally { item.pending=false; refresh() }
+  finally {
+    item.pending=false
+    refresh()
+    generating=false
+    $('#generate').disabled=false
+    $('#sketch').classList.remove('busy')
+    if(!reduceMotion.matches) item.button.firstChild.animate([{opacity:.45,rotate:'-4deg'},{opacity:1,rotate:'2deg'},{rotate:'0deg'}],550)
+  }
 }
 function controls(id,labels,change) {
   const box=$(id)
@@ -835,14 +984,22 @@ controls('#scenes',roomNames,i=>room=i)
 function studio(on) {
   cancelRail()
   shooting=on
+  if(on && !dressed) {
+    dressed=true
+    worn.button?.setAttribute('aria-pressed','true')
+  }
   main.classList.toggle('shoot',on)
   preview()
   if(enabled() && results.get(worn)?.pending.has('fit')) renderAI()
 }
-$('#shoot').onclick=()=>studio(true)
+$('#shoot').onclick=()=>worn && studio(true)
 $('#back').onclick=()=>studio(false)
+$('#quickSave').onclick=()=>worn && exportPoster()
 save.onclick=()=>{
   if(enabled() && !shot && !save.textContent.includes('预览')) return renderAI(true)
+  exportPoster()
+}
+function exportPoster() {
   main.animate([{opacity:0},{opacity:1}],260)
   const poster=canvas(1080,1920), c=ctx(poster)
   c.fillStyle='#f7f5ee'
@@ -851,14 +1008,14 @@ save.onclick=()=>{
   c.font='bold 108px Arial'
   c.fillText('ATELIER / 04',54,140)
   c.font='26px monospace'
-  c.fillText('ISSUE 01 / '+scenes[room].toUpperCase(),58,202)
+  c.fillText('ISSUE 01 / '+scenes[shooting?room:fittingRoom].toUpperCase(),58,202)
   c.fillText('50MM F/2.0',864,202)
   c.save()
   c.translate(60,248)
   c.beginPath()
   c.rect(0,0,900,1420)
   c.clip()
-  background(c,900,1420)
+  background(c,900,1420,shooting?room:fittingRoom)
   if(shot) {
     const width=1420*shot.width/shot.height
     c.drawImage(shot,(900-width)/2,0,width,1420)
@@ -870,11 +1027,12 @@ save.onclick=()=>{
   c.save()
   c.translate(1022,248)
   c.rotate(Math.PI/2)
-  c.fillText('LOOK 04    /    '+poses[pose].toUpperCase()+'    /    '+worn.name,0,0,1380)
+  const title=dressed||fit?worn.name:'BASE / 00'
+  c.fillText('LOOK 04    /    '+poses[pose].toUpperCase()+'    /    '+title,0,0,1380)
   c.restore()
   c.fillRect(60,1710,960,3)
   c.font='bold 48px Arial'
-  c.fillText(worn.name,60,1790,610)
+  c.fillText(title,60,1790,610)
   c.font='25px monospace'
   c.fillText('GARMENT STUDY     —     04',60,1854)
   for(let x=740;x<1018;x+=9) c.fillRect(x,1754,2+x%7,98)
@@ -887,24 +1045,57 @@ save.onclick=()=>{
     setTimeout(()=>URL.revokeObjectURL(a.href),30000)
   },'image/png')
 }
-Promise.all([loadHanger().catch(()=>null),...models,decode('model.png').catch(()=>null)]).then(([_,...images])=>{
-  original=person=images.pop()
-  if(person) person.layer=whiteMatte(person)
+function study(reference) {
+  const c=ctx($('#study'))
+  c.clearRect(0,0,240,300)
+  if(reference) { c.drawImage(reference,0,30,240,240); return }
+  c.strokeStyle='#473c33'
+  c.lineWidth=2.6
+  c.stroke(new Path2D('M94 20H146L166 45L210 62L231 263L196 268L169 136L176 235H65L71 136L44 268L9 263L30 62L74 45Z M94 20L140 135V235 M146 20L112 68 M74 45L59 74L82 77L67 95L140 155 M166 45L181 74L158 77L173 95L135 120 M12 239L48 244 M192 244L228 239 M72 192L92 168 M168 192L148 168 M91 28H148'))
+  for(const x of [107,151]) for(const y of [156,186,216]) {
+    c.beginPath(); c.arc(x,y,4,0,Math.PI*2); c.stroke()
+  }
+}
+const collection=[
+  ['Sand trench',68,56,404,416,222,178,.8],
+  ['Silk blouse',595,46,346,434,202,161,1.22],
+  ['Olive trench',1114,8,312,502,192,176,.76],
+  ['Oat knit',66,540,404,460,214,175,1.05],
+  ['Graphite blazer',590,537,358,475,207,165,.88],
+  ['Rose tee',1083,562,396,416,218,170,1.12]
+]
+const optional=src=>decode(src).catch(()=>null)
+Promise.all([optional('sunroom.png'),optional('muse.png'),optional('collection.png'),
+  loadHanger().catch(()=>null),...models]).then(async ([roomPhoto,muse,sheet,_,...images])=>{
+  if(roomPhoto) { rooms[0]=roomPhoto; renderedRoom=-1 }
+  original=person=muse||await optional('model.png')
+  if(person) { person.layer=muse||whiteMatte(person); if(muse) person.sourceId='atelier-muse-v2' }
   models.splice(0,3,...images)
-  const colors=['#ad442a','#eee9dc','#33373b','#596956','#b59977','#53667a','#763e49']
-  const names=['Terra','Chalk','Ink','Olive','Sand','Slate','Wine']
-  colors.forEach((color,i)=>{
-    const item={sourceId:'atelier-top-v1-'+color,name:names[i]+' / '+String(i+1).padStart(2,'0'),image:sample(color)}
-    if(!i) worn=item
+  study()
+  collection.forEach(([name,x,y,w,h,span,fitWidth,weight],i)=>{
+    const image=sheet?canvas(w,h):sample(['#c6ad94','#eee9dc','#59543a','#baa78e','#393837','#b57f76'][i])
+    if(sheet) ctx(image).drawImage(sheet,x,y,w,h,0,0,w,h)
+    const item={sourceId:sheet?'atelier-collection-v2-'+i:null,name,image,span,fitWidth,weight}
+    if(i===2) worn=item
     hang(item)
   })
+  function align() {
+    for(const b of rack.querySelectorAll('.item')) items.get(b).refresh()
+    const b=worn.button
+    rack.scrollLeft=b.offsetLeft+(b.offsetWidth-rack.clientWidth)/2
+    lastScroll=rack.scrollLeft
+    lineUp()
+  }
+  align()
+  main.classList.remove('loading')
+  window.addEventListener('resize',align)
   preview()
   if(enabled()) {
     restoreRail()
     recoverJobs().catch(()=>toast('无法读取之前的任务'))
   }
   window.addEventListener('resize',paint)
-}).catch(()=>toast('画面加载失败，请刷新'))
+}).catch(()=>{main.classList.remove('loading');toast('画面加载失败，请刷新')})
 
 // Only completed garments are listed. Never submit generation during restoration.
 async function restoreRail(cursor='') {
@@ -924,7 +1115,7 @@ async function restoreRail(cursor='') {
       if(existing()) continue
       try {
         const image=await cutout(await (await read('cache?cache=garment-'+id)).blob())
-        if(!existing()) hang({image,sourceId:id,name:'Studio / '+id.slice(0,6)},true)
+        if(!existing()) restoreItem(image,id)
       } catch { toast('部分云端衣物加载失败') }
     }
     if(page.cursor) {
