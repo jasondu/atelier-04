@@ -379,9 +379,9 @@ async function renderAI(studioShot=false) {
       paint()
     }
     feedback(studioShot?'AI 棚拍完成':'AI 试穿完成')
-  } catch {
+  } catch (error) {
     if(ticket!==version) return
-    feedback('生成失败 · 点此重试',()=>renderAI(studioShot))
+    feedback((error.stage || '图片处理失败')+' · 重试',()=>renderAI(studioShot))
     toast('保留预览，可稍后重试')
   } finally {
     if(ticket===version) {
@@ -411,13 +411,19 @@ $('#portrait').onchange=async e=>{
   } catch {$('#identity').textContent='无法读取照片，请选择 JPEG 或 PNG'}
 }
 async function job(mode,images,prompt,base,token) {
+  const fail=stage=>{throw Object.assign(Error(),{stage})}
+  const detail=message=>typeof message==='string' && /^Kie [0-9 ]{0,7}[一-龥]+$/.test(message)?message:''
   async function api(path,body) {
+    const stage=path==='upload'?'上传':path==='atelier/create'?'创建':'查询'
     const response=await fetch(base+'/api/'+path,{
       method:body?'POST':'GET',redirect:'error',signal:AbortSignal.timeout(35000),
       headers:{'Content-Type':'application/json','X-Kie-Api-Key':token},
       body:body && JSON.stringify(body)
-    })
-    if(!response.ok) throw Error()
+    }).catch(()=>fail(stage+'网络异常'))
+    if(!response.ok) {
+      const data=await response.json().catch(()=>({}))
+      fail(stage+' '+(detail(data.error)||'HTTP '+response.status))
+    }
     return response.headers.get('content-type')?.startsWith('image/') ? response.blob() : response.json()
   }
   const imageUrls=await Promise.all(images.map(async dataUrl=>(await api('upload',{dataUrl})).url))
@@ -427,9 +433,9 @@ async function job(mode,images,prompt,base,token) {
     await wait(2000)
     const result=await api('atelier/status?taskId='+encodeURIComponent(taskId))
     if(result instanceof Blob) return result
-    if(result.state==='fail') throw Error()
+    if(result.state==='fail') fail(detail(result.error)||'生成失败')
   }
-  throw Error()
+  fail('查询超时')
 }
 $('#generate').onclick=async()=>{
   const name=$('#spec').value.trim()||'Custom study'
