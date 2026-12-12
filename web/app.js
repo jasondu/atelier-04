@@ -100,13 +100,16 @@ function paint() {
   })
 }
 function wear(item) {
+  document.querySelectorAll('.item').forEach(el=>el.setAttribute('aria-pressed',String(el===item.button)))
   worn = item
   paint()
   $('#look').animate([{clipPath:'inset(0 0 100%)',filter:'brightness(3)'},{clipPath:'inset(0)',filter:'none'}],480)
 }
 function hang(item, first=false) {
   const b = document.createElement('button')
+  item.button=b
   b.className = 'item'
+  b.setAttribute('aria-pressed',String(worn===item))
   b.setAttribute('aria-label',item.name)
   const thumb = canvas(240,320)
   b.append(thumb)
@@ -129,41 +132,53 @@ function hang(item, first=false) {
     $('#add').after(b)
     $('#rack').scrollLeft=0
   } else $('#rack').append(b)
-  let start, ghost
+  const rack = $('#rack')
+  let drag
   b.onpointerdown = e=>{
-    if (!e.isPrimary || e.button || shooting) return
-    start = e.clientY
+    if (!e.isPrimary || e.button || shooting || drag) return
+    drag={id:e.pointerId,x:e.clientX,y:e.clientY,scroll:rack.scrollLeft}
     b.setPointerCapture(e.pointerId)
   }
-  b.onpointermove = e=>{
-    if (!b.hasPointerCapture(e.pointerId) || start==null) return
-    const dy = Math.max(0,e.clientY-start)
-    if (!ghost && dy<32) {
-      b.style.transform = 'translateY('+dy*.6+'px)'
+  function move(e) {
+    if (!drag || drag.id!==e.pointerId) return
+    const dx=e.clientX-drag.x, dy=e.clientY-drag.y
+    if (!drag.mode) {
+      if (Math.hypot(dx,dy)<7) return
+      drag.mode=dy>0 && (Math.abs(dx)<=dy*1.6 || rack.scrollWidth<=rack.clientWidth) ? 'pull':'scroll'
+    }
+    if (drag.mode==='scroll') {
+      rack.scrollLeft=drag.scroll-dx
       return
     }
-    if (!ghost) {
-      ghost=canvas(600,600)
+    if (!drag.ghost) {
+      const ghost=drag.ghost=canvas(600,600)
       ctx(ghost).drawImage(item.image,0,0,600,600)
       ghost.id='ghost'
       document.body.append(ghost)
-      b.style.opacity='.2'
+      b.style.opacity='.25'
     }
-    const near = Math.abs(e.clientX-anchor.x)<115*scale && Math.abs(e.clientY-anchor.y-78*scale)<145*scale
+    const near=dy>=16 && (e.clientY>=anchor.y+30*scale ||
+      (Math.abs(e.clientX-anchor.x)<130*scale && e.clientY>=anchor.y-42*scale))
     if (near!==magnetic) { magnetic=near; paint() }
-    Object.assign(ghost.style,{width:185*scale+'px',left:(near?anchor.x:e.clientX)+'px',top:(near?anchor.y:e.clientY-60*scale)+'px'})
+    const progress=Math.max(0,Math.min(1,dy/110))
+    const width=b.clientWidth+(185*scale-b.clientWidth)*progress
+    Object.assign(drag.ghost.style,{width:width+'px',left:(near?anchor.x:e.clientX)+'px',
+      top:(near?anchor.y:e.clientY-width*.4)+'px'})
   }
+  b.onpointermove=move
   b.onpointerup = b.onpointercancel = b.onlostpointercapture = e=>{
-    if (start==null) return
-    const snap = magnetic && e.type==='pointerup'
-    start=null
-    ghost?.remove()
-    ghost=null
+    if (!drag || drag.id!==e.pointerId) return
+    const release=e.type==='pointerup'
+    if (release) move(e)
+    const snap=release && (!drag.mode || magnetic)
+    const pulled=drag.mode==='pull'
+    drag.ghost?.remove()
+    drag=null
     magnetic=false
-    b.style.cssText=''
-    b.animate([{transform:'rotate(9deg)'},{transform:'rotate(-5deg)'},{transform:'rotate(2deg)'},{transform:'none'}],550)
+    b.style.opacity=''
+    if (pulled) b.animate([{transform:'rotate(9deg)'},{transform:'rotate(-5deg)'},{transform:'rotate(2deg)'},{transform:'none'}],550)
     if (snap) wear(item)
-    else paint()
+    else if (pulled) paint()
   }
   b.onclick=e=>{if (!e.detail) wear(item)}
   return refresh

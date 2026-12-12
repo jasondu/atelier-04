@@ -16,11 +16,11 @@ main{position:relative;height:100dvh;overflow:hidden}
 #rail:before{content:"";position:absolute;top:9px;width:100%;height:7px;background:linear-gradient(#555,#fff 38%,#aaa 65%,#555);box-shadow:0 4px 6px #0002}
 #rack{display:flex;overflow-x:auto;scrollbar-width:none;height:100%;padding:0 5vw;gap:6px}
 .item,#add{flex:none;position:relative;width:clamp(82px,14vh,130px);height:100%;padding:0;touch-action:pan-x;transform-origin:50% 9%;user-select:none}
-.item canvas{width:100%;height:100%;pointer-events:none}
+.item{touch-action:none;-webkit-touch-callout:none;cursor:grab}.item canvas{width:100%;height:100%;pointer-events:none}
 #add{width:45px;font:26px Arial;height:44px;background:#f8f7f1;border-radius:50%;margin-top:1px}
 .pending{animation:pulse .7s infinite alternate}
 @keyframes pulse{to{opacity:.35}}
-#ghost{position:fixed;pointer-events:none;transform:translateX(-50%);filter:drop-shadow(0 12px 10px #0003)}
+#ghost{z-index:10;position:fixed;pointer-events:none;transform:translateX(-50%);filter:drop-shadow(0 12px 10px #0003)}
 footer{bottom:0;height:86px;background:#f5f4ef;border-top:1px solid #0002;padding-bottom:env(safe-area-inset-bottom)}
 .dark,output{background:#21211f;color:white;padding:15px 18px}
 .dark:hover{color:#ffd7bf}aside{position:absolute;left:5%;bottom:102px;line-height:1.8}
@@ -42,7 +42,7 @@ label[for]{cursor:pointer;text-decoration:underline}output{position:absolute;top
 <canvas class="stage" id="scene"></canvas><canvas class="stage" id="person"></canvas><canvas class="stage" id="look"></canvas>
 <header><strong>ATELIER / 04</strong><small>VOL. 01</small><button id="key">KEY ↗</button></header>
 <div id="rail"><div id="rack"><button id="add" aria-label="新增手稿">+</button></div></div>
-<aside class="edit">01 / FITTING<br>下拉衣物试穿</aside>
+<aside class="edit">01 / FITTING<br>下拉到胸口高度或轻点试穿</aside>
 <div id="frame" class="studio">STUDIO · 50MM F/2.0</div>
 <section class="studio"><div id="poses"></div><div id="scenes"></div></section>
 <footer class="edit"><button id="sketch">＋ SKETCH</button><button class="dark" id="shoot">进入棚拍 ↗</button></footer>
@@ -63,5 +63,5 @@ label[for]{cursor:pointer;text-decoration:underline}output{position:absolute;top
 <textarea id="spec" maxlength="300" placeholder="服装描述，例如朱红色短款夹克"></textarea>
 <button class="dark" id="generate">生成并挂入衣轨 ↑</button>
 </dialog>
-<script src="config.js"></script><script src="app.js"></script>
+<script src="config.js"></script><script src="app.js?v=2"></script>
 </html>
