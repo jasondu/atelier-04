@@ -1,0 +1,11 @@
+name = "atelier-04"
+main = "src/index.js"
+compatibility_date = "2025-04-01"
+workers_dev = true
+
+[vars]
+SITE_ORIGIN = "https://jasondu.github.io"
+
+[[kv_namespaces]]
+binding = "IMAGES"
+id = "KV_NAMESPACE_ID"
