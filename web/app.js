@@ -1,0 +1,376 @@
+'use strict'
+const $ = s => document.querySelector(s)
+const main = $('main')
+const ctx = node => node.getContext('2d')
+const canvas = (width, height) => Object.assign(document.createElement('canvas'), {width, height})
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
+let timer
+function toast(message) {
+  const out = $('output')
+  out.textContent = message
+  out.hidden = false
+  clearTimeout(timer)
+  timer = setTimeout(() => out.hidden = true, 3200)
+}
+async function decode(src) {
+  const image = new Image()
+  image.src = src
+  await image.decode()
+  return image
+}
+const svg = (w,h,content) => decode('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(
+  `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">${content}</svg>`))
+const scenes = ['limestone','gallery','backstage']
+const poses = ['front','turn','walk']
+const rooms = [
+  '<path fill="#ded9ce" d="M0 0H1200V800H0z"/><path fill="#faf8ef" opacity=".64" d="M0 0H570L250 800H0zM615 0H780L460 800H295z"/>',
+  '<path fill="#f8f7f3" d="M0 0H1200V800H0z"/><path fill="#cccac5" d="M0 0H490V640L0 800z"/><path fill="#aa462b" d="M710 210h132v270H710z"/>',
+  '<path fill="#b6b3ae" d="M0 0H1200V800H0z"/><path fill="#454445" d="M0 120H475V660H0zM725 120H1200V660H725z"/><path stroke="#fff" stroke-width="6" d="M460 140V640M740 140V640"/>'
+].map(room => svg(1200,800,room + '<path fill="#fff" opacity=".28" d="M0 640H1200V800H0z"/>'))
+// All poses share the same head, torso and floor origin (120, 500).
+const models = poses.map((_,i) => svg(240,510,`
+<ellipse cx="120" cy="497" rx="103" ry="10" fill="#292119" opacity=".16"/>
+<g transform="translate(${[0,10,-6][i]} 0)">
+<path fill="#302a28" d="M90 42Q83 0 120 2Q157 2 151 48L158 114H80Z"/>
+<path fill="#ba8265" d="M108 52H132L135 83L169 95L191 248Q192 281 180 265L145 137H95L60 265Q48 281 49 248L71 95L105 83Z"/>
+<path fill="#dea686" d="M95 33Q116 32 129 15L144 35Q144 68 120 72Q96 68 95 33"/>
+<path stroke="#413027" stroke-width="2" d="M103 40h9m15 0h8m-21 18h12"/>
+<path fill="#f6f3ec" d="M88 89L103 84Q120 121 137 84L152 89L158 128L148 170L160 210H80L92 170L82 128Z"/>
+<path fill="#242323" d="M85 197H155L${[181,151,191][i]} 484h-42L120 280L${[102,79,64][i]} 484H${[59,38,24][i]}Z"/>
+<path fill="#141414" d="M${[59,38,24][i]} 480h43v16h-61q0-8 18-16M${[139,109,149][i]} 480h42q20 9 20 16h-62Z"/>
+<path stroke="#494645" stroke-width="2" d="M86 205h68"/>
+</g>`))
+const shape = new Path2D('M84 4 Q100 35 116 4 L158 18 L197 109 L166 124 L144 82 L151 186 Q100 193 49 186 L56 82 L34 124 L3 109 L42 18Z')
+function sample(color, art) {
+  const image = canvas(600,600), c = ctx(image)
+  c.scale(3,3)
+  c.clip(shape)
+  c.fillStyle = color
+  c.fillRect(0,0,200,200)
+  if (art) c.drawImage(art,0,0,200,200)
+  const g = c.createLinearGradient(30,0,165,20)
+  ;['#0002','#fff2','#0001','#fff1','#0003'].forEach((v,i)=>g.addColorStop(i/4,v))
+  c.fillStyle = g
+  c.fillRect(0,0,200,200)
+  c.strokeStyle = '#0003'
+  c.stroke(shape)
+  return image
+}
+let pose = 0, room = 0, worn, magnetic = false, shooting = false
+let anchor, scale
+const layers = ['#scene','#person','#look'].map(s=>$(s))
+function background(c,w,h) {
+  const k = Math.max(w/1200,h/800)
+  c.drawImage(rooms[room],(w-1200*k)/2,(h-800*k)*.8,1200*k,800*k)
+}
+function figure(c,x,y,k,clothes) {
+  c.save()
+  c.translate(x,y)
+  c.scale(k,k)
+  if (!clothes) c.drawImage(models[pose],-120,-500)
+  else {
+    c.translate([0,10,-6][pose],-421)
+    c.scale(pose===1 ? .78 : .92,.92)
+    c.drawImage(worn.image,-100,0,200,200)
+  }
+  c.restore()
+}
+function paint() {
+  const w = main.clientWidth, h = main.clientHeight
+  const floor = h - (shooting ? 161 : 102)
+  scale = Math.min((floor - (shooting ? (90+h*.128) : h<=720 ? 185 : 238))/510,w/260)
+  scale = Math.max(.25,scale)
+  anchor = {x:w/2,y:floor-421*scale}
+  layers.forEach((layer,i)=>{
+    const d = Math.min(devicePixelRatio,2)
+    layer.width = w*d
+    layer.height = h*d
+    const c = ctx(layer)
+    c.scale(d,d)
+    if (!i) background(c,w,h)
+    else figure(c,w/2,floor,scale,i===2)
+    if (i===2 && magnetic) {
+      c.translate(anchor.x-100*scale,anchor.y)
+      c.scale(scale,scale)
+      c.setLineDash([9,6])
+      c.strokeStyle = 'white'
+      c.lineWidth = 3
+      c.stroke(shape)
+    }
+  })
+}
+function wear(item) {
+  worn = item
+  paint()
+  $('#look').animate([{clipPath:'inset(0 0 100%)',filter:'brightness(3)'},{clipPath:'inset(0)',filter:'none'}],480)
+}
+function hang(item, first=false) {
+  const b = document.createElement('button')
+  b.className = 'item'
+  b.setAttribute('aria-label',item.name)
+  const thumb = canvas(240,320)
+  b.append(thumb)
+  function refresh() {
+    const c = ctx(thumb)
+    c.clearRect(0,0,240,320)
+    c.strokeStyle='#393530'
+    c.lineWidth=4
+    c.stroke(new Path2D('M107 25 C107 0 147 7 128 32 L120 42 V52 L39 87 H201 L120 52'))
+    c.drawImage(item.image,0,69,240,240)
+    b.disabled = !!item.pending
+    b.classList.toggle('pending',b.disabled)
+    if (b.disabled) {
+      c.font='bold 22px monospace'
+      c.fillText('···',98,312)
+    }
+  }
+  refresh()
+  if (first) {
+    $('#add').after(b)
+    $('#rack').scrollLeft=0
+  } else $('#rack').append(b)
+  let start, ghost
+  b.onpointerdown = e=>{
+    if (!e.isPrimary || e.button || shooting) return
+    start = e.clientY
+    b.setPointerCapture(e.pointerId)
+  }
+  b.onpointermove = e=>{
+    if (!b.hasPointerCapture(e.pointerId) || start==null) return
+    const dy = Math.max(0,e.clientY-start)
+    if (!ghost && dy<32) {
+      b.style.transform = 'translateY('+dy*.6+'px)'
+      return
+    }
+    if (!ghost) {
+      ghost=canvas(600,600)
+      ctx(ghost).drawImage(item.image,0,0,600,600)
+      ghost.id='ghost'
+      document.body.append(ghost)
+      b.style.opacity='.2'
+    }
+    const near = Math.abs(e.clientX-anchor.x)<115*scale && Math.abs(e.clientY-anchor.y-78*scale)<145*scale
+    if (near!==magnetic) { magnetic=near; paint() }
+    Object.assign(ghost.style,{width:185*scale+'px',left:(near?anchor.x:e.clientX)+'px',top:(near?anchor.y:e.clientY-60*scale)+'px'})
+  }
+  b.onpointerup = b.onpointercancel = b.onlostpointercapture = e=>{
+    if (start==null) return
+    const snap = magnetic && e.type==='pointerup'
+    start=null
+    ghost?.remove()
+    ghost=null
+    magnetic=false
+    b.style.cssText=''
+    b.animate([{transform:'rotate(9deg)'},{transform:'rotate(-5deg)'},{transform:'rotate(2deg)'},{transform:'none'}],550)
+    if (snap) wear(item)
+    else paint()
+  }
+  b.onclick=e=>{if (!e.detail) wear(item)}
+  return refresh
+}
+
+const pad = $('#pad'), pen = ctx(pad)
+let drawing=false, hasArt=false
+function clearPad() {
+  pen.fillStyle='white'
+  pen.fillRect(0,0,768,768)
+  hasArt=false
+  $('#file').value=''
+}
+clearPad()
+$('#clear').onclick=clearPad
+pad.onpointerdown=e=>{
+  drawing=true
+  pad.setPointerCapture(e.pointerId)
+  pen.lineWidth=6
+  pen.lineCap='round'
+  pen.beginPath()
+  pen.moveTo(e.offsetX*768/pad.clientWidth,e.offsetY*768/pad.clientHeight)
+}
+pad.onpointermove=e=>{
+  if (!drawing) return
+  pen.lineTo(e.offsetX*768/pad.clientWidth,e.offsetY*768/pad.clientHeight)
+  pen.stroke()
+  hasArt=true
+}
+pad.onlostpointercapture=()=>drawing=false
+$('#file').onchange=async e=>{
+  const file=e.target.files[0]
+  if (!file) return
+  const url=URL.createObjectURL(file)
+  try {
+    const img=await decode(url)
+    const k=768/Math.max(img.width,img.height)
+    clearPad()
+    pen.drawImage(img,(768-img.width*k)/2,(768-img.height*k)/2,img.width*k,img.height*k)
+    hasArt=true
+  } catch { toast('无法读取图片，请换一张') }
+  finally { URL.revokeObjectURL(url) }
+}
+document.querySelectorAll('.close').forEach(b=>b.onclick=()=>b.parentNode.close())
+$('#sketch').onclick=$('#add').onclick=()=>$('#desk').showModal()
+const settings=$('#settings')
+let key=localStorage.getItem('atelier.key')||''
+let worker=localStorage.getItem('atelier.worker')||window.ATELIER_WORKER||''
+$('#key').onclick=()=>{
+  $('#secret').value=key
+  $('#endpoint').value=worker
+  settings.showModal()
+}
+$('#apply').onclick=()=>{
+  const address=$('#endpoint').value.trim().replace(/\/$/,'')||window.ATELIER_WORKER||''
+  if (address && !/^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(address)) {
+    $('#endpoint').setCustomValidity('请填写 HTTPS 根地址')
+    $('#endpoint').reportValidity()
+    return
+  }
+  worker=address
+  key=$('#secret').value.trim()
+  localStorage.setItem('atelier.key',key)
+  localStorage.setItem('atelier.worker',worker)
+  settings.close()
+  toast(key && worker?'设置已保存':'本地演示模式')
+}
+$('#endpoint').oninput=e=>e.target.setCustomValidity('')
+
+// Remove the requested chroma background and crop to the visible shoulders.
+async function cutout(blob) {
+  const url=URL.createObjectURL(blob)
+  try {
+    const img=await decode(url)
+    const tmp=canvas(960,960), c=ctx(tmp)
+    c.drawImage(img,0,0,960,960)
+    const pixels=c.getImageData(0,0,960,960), p=pixels.data
+    let l=960,t=960,r=0,b=0
+    for(let i=0;i<p.length;i+=4) {
+      const excess=p[i+1]-Math.max(p[i],p[i+2])
+      if(excess>35) p[i+3]*=Math.max(0,1-(excess-35)/75)
+      if(p[i+3]<96) continue
+      const x=i/4%960,y=Math.floor(i/3840)
+      l=Math.min(l,x); r=Math.max(r,x); t=Math.min(t,y); b=Math.max(b,y)
+    }
+    if(r<=l || b<=t) throw Error()
+    c.putImageData(pixels,0,0)
+    const out=canvas(600,600)
+    ctx(out).drawImage(tmp,l,t,r-l+1,b-t+1,0,12,600,558)
+    return out
+  } finally { URL.revokeObjectURL(url) }
+}
+async function generate(dataUrl,spec,base,token) {
+  async function api(path,body) {
+    const response=await fetch(base+'/api/'+path,{
+      method:body?'POST':'GET',redirect:'error',signal:AbortSignal.timeout(35000),
+      headers:{'Content-Type':'application/json','X-Kie-Api-Key':token},
+      body:body && JSON.stringify(body)
+    })
+    if(!response.ok) throw Error()
+    return response.headers.get('content-type')?.startsWith('image/') ? response.blob() : response.json()
+  }
+  const {url}=await api('upload',{dataUrl})
+  const {taskId}=await api('atelier/create',{
+    imageUrl:url,prompt:`Design a garment from this reference: ${spec}. Front view, symmetrical flat lay, collar centered at top, sleeves pointing down, fill square. Only the garment on solid chroma green #00ff00, no shadows, person, hanger or text.`
+  })
+  if(!taskId) throw Error()
+  for(let i=0;i<60;i++) {
+    await wait(2000)
+    const result=await api('atelier/status?taskId='+encodeURIComponent(taskId))
+    if(result instanceof Blob) return cutout(result)
+    if(result.state==='fail') throw Error()
+  }
+  throw Error()
+}
+$('#generate').onclick=async()=>{
+  const name=$('#spec').value.trim()||'Custom study'
+  const item={name,image:sample('#b95331',hasArt?pad:null),pending:true}
+  const data=pad.toDataURL('image/jpeg',.92)
+  $('#desk').close()
+  const refresh=hang(item,true)
+  try {
+    if (key && worker) {
+      toast('生成中 · 可继续试穿其他服装')
+      item.image=await generate(data,name,worker,key)
+      toast('新衣已入轨')
+    } else {
+      await wait(500)
+      toast('本地演示 · 已挂入衣轨')
+    }
+  } catch { toast('生成失败 · 已保留本地试穿稿') }
+  finally { item.pending=false; refresh() }
+}
+function controls(id,labels,change) {
+  const box=$(id)
+  labels.forEach((label,i)=>{
+    const b=document.createElement('button')
+    b.textContent=label
+    b.classList.toggle('active',!i)
+    b.onclick=()=>{
+      box.querySelector('.active').classList.remove('active')
+      b.classList.add('active')
+      change(i)
+      paint()
+    }
+    box.append(b)
+  })
+}
+controls('#poses',['正面','侧转','行走'],i=>pose=i)
+controls('#scenes',['石灰岩','展厅','后台'],i=>room=i)
+function studio(on) {
+  shooting=on
+  main.classList.toggle('shoot',on)
+  paint()
+}
+$('#shoot').onclick=()=>studio(true)
+$('#back').onclick=()=>studio(false)
+$('#save').onclick=()=>{
+  main.animate([{opacity:0},{opacity:1}],260)
+  const poster=canvas(1080,1920), c=ctx(poster)
+  c.fillStyle='#f7f5ee'
+  c.fillRect(0,0,1080,1920)
+  c.fillStyle='#181816'
+  c.font='bold 108px Arial'
+  c.fillText('ATELIER / 04',54,140)
+  c.font='26px monospace'
+  c.fillText('ISSUE 01 / '+scenes[room].toUpperCase(),58,202)
+  c.fillText('50MM F/2.0',864,202)
+  c.save()
+  c.translate(60,248)
+  c.beginPath()
+  c.rect(0,0,900,1420)
+  c.clip()
+  background(c,900,1420)
+  figure(c,450,1330,2.48,false)
+  figure(c,450,1330,2.48,true)
+  c.restore()
+  c.save()
+  c.translate(1022,248)
+  c.rotate(Math.PI/2)
+  c.fillText('LOOK 04    /    '+poses[pose].toUpperCase()+'    /    '+worn.name,0,0,1380)
+  c.restore()
+  c.fillRect(60,1710,960,3)
+  c.font='bold 48px Arial'
+  c.fillText(worn.name,60,1790,610)
+  c.font='25px monospace'
+  c.fillText('GARMENT STUDY     —     04',60,1854)
+  for(let x=740;x<1018;x+=9) c.fillRect(x,1754,2+x%7,98)
+  poster.toBlob(blob=>{
+    if(!blob) return toast('无法导出')
+    const a=document.createElement('a')
+    a.href=URL.createObjectURL(blob)
+    a.download='atelier-04-'+poses[pose]+'.png'
+    a.click()
+    setTimeout(()=>URL.revokeObjectURL(a.href),30000)
+  },'image/png')
+}
+Promise.all([...rooms,...models]).then(images=>{
+  rooms.splice(0,3,...images.slice(0,3))
+  models.splice(0,3,...images.slice(3))
+  const colors=['#ad442a','#eee9dc','#33373b','#596956','#b59977','#53667a','#763e49']
+  const names=['Terra','Chalk','Ink','Olive','Sand','Slate','Wine']
+  colors.forEach((color,i)=>{
+    const item={name:names[i]+' / '+String(i+1).padStart(2,'0'),image:sample(color)}
+    if(!i) worn=item
+    hang(item)
+  })
+  paint()
+  window.addEventListener('resize',paint)
+}).catch(()=>toast('画面加载失败，请刷新'))
