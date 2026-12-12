@@ -881,7 +881,22 @@ function beginScan(record) {
   draw(0)
 }
 
-function feedback(message,action=null) {
+let feedbackTimer, noticeAnimation
+function feedback(message,action=null,brief=false) {
+  clearTimeout(feedbackTimer)
+  noticeAnimation?.cancel()
+  // Reuse the pagination space, leaving the floor clear for the model.
+  const notice=brief && !shooting
+  main.classList.toggle('fitNotice',notice)
+  if(notice) {
+    if(!reduceMotion.matches) noticeAnimation=progress.animate([
+      {opacity:0},{opacity:1,offset:.08},{opacity:1,offset:.82},{opacity:0}
+    ],2000)
+    feedbackTimer=setTimeout(()=>{
+      progress.hidden=true
+      main.classList.remove('fitNotice')
+    },2000)
+  }
   $('aside').classList.toggle('idle',!action && (message.includes('下拉') || (shooting && message==='AI 试穿完成')))
   progress.hidden=!message
   progress.textContent=message
@@ -893,12 +908,13 @@ async function fingerprint(input) {
   const hash=await crypto.subtle.digest('SHA-256',bytes)
   return Array.from(new Uint8Array(hash),n=>n.toString(16).padStart(2,'0')).join('')
 }
-const redo=$('#redo')
-redo.onclick=()=>{
+const redo=$('#redo'), studioRedo=$('#studioRedo')
+redo.onclick=studioRedo.onclick=()=>{
   if(confirm('重新生成将消耗 Kie 额度，成功后替换当前成片。继续吗？')) renderAI(shooting,true)
 }
 function updateSave() {
-  redo.hidden=!(enabled() && (shooting?shot:fit))
+  redo.hidden=!(enabled() && !shooting && fit)
+  studioRedo.hidden=!(enabled() && shooting && shot)
   save.disabled=false
   save.textContent=shot?'导出写真海报':enabled()?'生成最终写真':'导出本地预览'
 }
@@ -912,7 +928,7 @@ function preview(sceneOnly=false) {
   fit=results.get(worn)?.image
   if(fit) displayed={image:fit,item:worn}
   shot=shooting && results.get(currentLook())?.shots.get(pose+'-'+room)
-  feedback(shot?'AI 成片':enabled()?(fit?'AI 试穿完成':'下拉或轻点试穿'):'本地演示 · 下拉或轻点试穿')
+  feedback(shot?'AI 成片':enabled()?(fit?'AI 试穿完成':'下拉或轻点试穿'):'本地演示 · 下拉或轻点试穿',null,!!fit)
   updateSave()
   paint(sceneOnly)
 }
@@ -932,7 +948,7 @@ async function renderAI(studioShot=false,force=false) {
   if(!results.has(item)) results.set(item,{shots:new Map(),pending:new Map()})
   const record=results.get(item)
   save.disabled=true
-  redo.hidden=true
+  redo.hidden=studioRedo.hidden=true
   const model=person
   if(studioShot) save.textContent='正在准备写真…'
   let reused=false, unsaved=false
@@ -987,7 +1003,7 @@ async function renderAI(studioShot=false,force=false) {
       main.animate([{opacity:.1},{opacity:1}],250)
       paint()
     }
-    feedback(unsaved?'仅本页可用 · 云端保存失败':reused?'已复用 · 未消耗额度':studioShot?'AI 棚拍完成 · 已保存':'AI 试穿完成 · 已保存')
+    feedback(unsaved?'仅本页可用 · 云端保存失败':reused?'已复用 · 未消耗额度':studioShot?'AI 棚拍完成 · 已保存':'AI 试穿完成 · 已保存',null,!unsaved)
   } catch (error) {
     if(ticket!==version) return
     stopScan()

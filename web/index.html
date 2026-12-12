@@ -27,10 +27,10 @@ main{position:relative;height:100dvh;overflow:hidden}
 footer{bottom:0;height:86px;background:#f5f4ef;border-top:1px solid #0002;padding-bottom:env(safe-area-inset-bottom)}
 .dark,output{background:#21211f;color:white;padding:15px 18px}
 .dark:hover{color:#ffd7bf}aside{position:absolute;bottom:86px;inset-inline:5%;display:flex;align-items:center;border-top:1px solid #26231c38;gap:12px;min-height:48px}
-#progress,#redo{font-size:11px;letter-spacing:0;min-height:44px;padding:4px 0}
+#progress,#studioRedo{font-size:11px;letter-spacing:0;min-height:44px;padding:4px 0}
 #progress{text-align:left;color:#87381c}
 #progress:disabled{pointer-events:none;color:#36332e;opacity:1;-webkit-text-fill-color:currentColor}
-#redo{margin-left:auto;white-space:nowrap}
+
 aside span{white-space:nowrap}
 @media(max-width:390px){aside{gap:7px;letter-spacing:0}strong{font-size:21px}}
 @media(prefers-reduced-motion:reduce){main *{transition:none!important;animation:none!important}}
@@ -46,14 +46,14 @@ label[for]{cursor:pointer;text-decoration:underline}output{position:absolute;bot
 #modelDialog label{display:inline-block}
 #save:disabled{opacity:.6}
 @media(max-width:360px){
-  aside{inset-inline:3%;font-size:9px}#progress,#redo{font-size:10px}
+  aside{inset-inline:3%;font-size:9px}#progress,#studioRedo{font-size:10px}
 }
 @media(max-height:500px) and (orientation:landscape){
   header{height:44px}strong{font-size:18px}
   #rail{top:44px;height:80px}.item{width:60px}
 }
 </style>
-<link rel="stylesheet" href="atelier.css?v=15">
+<link rel="stylesheet" href="atelier.css?v=17">
 <main class="loading">
 <canvas class="stage" id="scene"></canvas><canvas class="stage" id="person"></canvas><canvas class="stage" id="look"></canvas>
 <canvas id="curtain" class="stage" hidden aria-hidden="true"></canvas>
@@ -69,7 +69,7 @@ label[for]{cursor:pointer;text-decoration:underline}output{position:absolute;bot
 </div></div>
 <aside><span class="edit">01 / FITTING</span>
 <button id="progress" aria-live="polite" disabled>下拉或轻点试穿</button>
-<button id="redo" hidden>重新生成 ↻</button></aside>
+<button id="studioRedo" hidden>重新生成 ↻</button></aside>
 <div id="caption">AI写真 · 姿势与背景选择</div>
 <div id="director" inert>
   <section aria-labelledby="poseTitle"><h2 id="poseTitle">人物姿势</h2><div class="strip" id="poses"></div></section>
@@ -78,6 +78,7 @@ label[for]{cursor:pointer;text-decoration:underline}output{position:absolute;bot
 </div>
 <div id="dots" class="edit" aria-hidden="true"></div>
 <footer class="edit">
+<button id="redo" hidden aria-label="重新生成试穿" title="重新生成试穿"><svg viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" d="M20 10A8.2 8.2 0 1 0 19.5 15M20 4.5V10H14.5"/></svg></button>
 <button id="shoot" aria-label="进入棚拍"><svg viewBox="0 0 24 24"><path d="M2 7H7L9 4H15L17 7H22V20H2Z"/><circle cx="12" cy="13" r="4"/></svg></button>
 <button id="quickSave" aria-label="保存当前试衣海报"><svg viewBox="0 0 24 24"><path d="M3 3H17L21 7V21H3ZM7 3V10H16V3M7 21V14H17V21M13 5V8"/></svg></button>
 </footer>
@@ -119,5 +120,5 @@ label[for]{cursor:pointer;text-decoration:underline}output{position:absolute;bot
 <textarea id="spec" maxlength="300" placeholder="服装描述，例如朱红色短款夹克"></textarea>
 <label><input style="width:auto" id="drape" type="checkbox"> AI 悬挂细节（首次额外生成 1 张）</label><br><button class="dark" id="generate">提取并挂入衣轨 ↑</button>
 </dialog>
-<script src="config.js"></script><script src="app.js?v=16"></script>
+<script src="config.js"></script><script src="app.js?v=17"></script>
 </html>
