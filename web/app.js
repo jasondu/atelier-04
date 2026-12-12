@@ -67,7 +67,17 @@ function figure(c,x,y,k,clothes) {
   c.save()
   c.translate(x,y)
   c.scale(k,k)
-  if (!clothes) c.drawImage(models[pose],-120,-500)
+  if (person) {
+    const layer=fit || person.layer
+    if (!clothes) {
+      c.fillStyle='#231f1a24'
+      c.beginPath()
+      c.ellipse(0,-4,77,7,0,0,Math.PI*2)
+      c.fill()
+      const width=Math.min(350,500*layer.width/layer.height)
+      c.drawImage(layer,-width/2,-500,width,500)
+    } else if (!fit) c.drawImage(worn.image,-76,-420,152,123)
+  } else if (!clothes) c.drawImage(models[pose],-120,-500)
   else {
     c.translate([0,10,-6][pose],-421)
     c.scale(pose===1 ? .78 : .92,.92)
@@ -87,6 +97,15 @@ function paint() {
     layer.height = h*d
     const c = ctx(layer)
     c.scale(d,d)
+    if (shot) {
+      if(!i) {
+        background(c,w,h)
+        const height=Math.min(510*scale,w*1.46)
+        const width=height*shot.width/shot.height
+        c.drawImage(shot,(w-width)/2,floor-height,width,height)
+      }
+      return
+    }
     if (!i) background(c,w,h)
     else figure(c,w/2,floor,scale,i===2)
     if (i===2 && magnetic) {
@@ -102,7 +121,8 @@ function paint() {
 function wear(item) {
   document.querySelectorAll('.item').forEach(el=>el.setAttribute('aria-pressed',String(el===item.button)))
   worn = item
-  paint()
+  preview()
+  if(enabled()) renderAI()
   $('#look').animate([{clipPath:'inset(0 0 100%)',filter:'brightness(3)'},{clipPath:'inset(0)',filter:'none'}],480)
 }
 function hang(item, first=false) {
@@ -244,6 +264,9 @@ $('#apply').onclick=()=>{
   localStorage.setItem('atelier.key',key)
   localStorage.setItem('atelier.worker',worker)
   settings.close()
+  results.clear()
+  preview()
+  if(enabled()) feedback('开始 AI 试穿 ↗',()=>renderAI())
   toast(key && worker?'设置已保存':'本地演示模式')
 }
 $('#endpoint').oninput=e=>e.target.setCustomValidity('')
@@ -271,7 +294,123 @@ async function cutout(blob) {
     return out
   } finally { URL.revokeObjectURL(url) }
 }
-async function generate(dataUrl,spec,base,token) {
+let original, person, fit, shot, version=0
+const results=new Map()
+const progress=$('#progress'), save=$('#save')
+const enabled=()=>!!(key && worker)
+const poseText=['facing camera standing straight','body turned 45 degrees, face toward camera','walking forward mid-stride, relaxed arms']
+const roomText=['sunlit limestone studio with diagonal shadows','minimal modern art gallery with a rust-red abstract painting','backstage studio with dark curtains and practical lights']
+const preserve='Single photorealistic full-length fashion photo, head and shoes entirely visible with margins. Image 1 is the immutable adult model identity: match facial features, hair, skin tone, body proportions, hands and shoes. Image 2 is the exact garment: preserve cut, seams, pattern, graphics, color, texture and length. No added accessories, captions, other people or collage.'
+function jpeg(img) {
+  const k=Math.min(1,1600/Math.max(img.width,img.height))
+  const out=canvas(Math.round(img.width*k),Math.round(img.height*k))
+  const c=ctx(out)
+  c.fillStyle='#fff'
+  c.fillRect(0,0,out.width,out.height)
+  c.drawImage(img,0,0,out.width,out.height)
+  return out.toDataURL('image/jpeg',.94)
+}
+async function photo(blob) {
+  const url=URL.createObjectURL(blob)
+  try {return await decode(url)} finally {URL.revokeObjectURL(url)}
+}
+function whiteMatte(img) {
+  const out=canvas(img.width,img.height), c=ctx(out)
+  c.drawImage(img,0,0)
+  const pixels=c.getImageData(0,0,out.width,out.height), d=pixels.data
+  for(let i=0;i<d.length;i+=4) {
+    const light=Math.min(d[i],d[i+1],d[i+2])
+    if(light>235) d[i+3]*=Math.max(0,(252-light)/17)
+  }
+  c.putImageData(pixels,0,0)
+  return out
+}
+function feedback(message,action=null) {
+  progress.hidden=!message
+  progress.textContent=message
+  progress.disabled=!action
+  progress.onclick=action
+}
+function updateSave() {
+  save.disabled=false
+  save.textContent=enabled() && !shot?'AI 棚拍 ↗':'导出 PNG ↓'
+}
+function preview() {
+  version++
+  fit=results.get(worn)?.image
+  shot=shooting && results.get(worn)?.shots.get(pose+'-'+room)
+  feedback(shot?'AI 成片':enabled()?(fit?'AI 试穿完成':'本地预览'):'本地演示 · KEY 开启 AI')
+  updateSave()
+  paint()
+}
+function cached(record,id,run) {
+  if (!record.pending.has(id)) {
+    const promise=run().finally(()=>record.pending.delete(id))
+    record.pending.set(id,promise)
+  }
+  return record.pending.get(id)
+}
+async function renderAI(studioShot=false) {
+  if(!enabled() || !person || !worn) return
+  const ticket=++version, item=worn, base=worker, token=key, id=pose+'-'+room
+  const setting=poseText[pose]+', '+roomText[room]
+  if(!results.has(item)) results.set(item,{shots:new Map(),pending:new Map()})
+  const record=results.get(item)
+  save.disabled=true
+  try {
+    if(!record.image) {
+      feedback('试穿生成中 · 请稍候')
+      record.image=await cached(record,'fit',async()=>photo(await job('fitting',
+        [jpeg(person),jpeg(item.image)],preserve+' Replace the corresponding clothing only. Keep the exact front pose and remaining clothes from image 1. Realistic drape and occlusion. Center the model on transparent background.',base,token)))
+    }
+    if(ticket!==version) return
+    fit=record.image
+    paint()
+    if(studioShot) {
+      feedback('棚拍生成中 · 请稍候')
+      if(!record.shots.has(id)) {
+        const image=await cached(record,id,async()=>photo(await job('studio',
+          [jpeg(person),jpeg(item.image),jpeg(record.image)],preserve+' Image 3 is the approved dressed model. Retain the entire outfit and identity from it. Change only pose, setting and lighting: '+setting+'. 50mm lens, natural contact shadow, premium studio lighting.',base,token)))
+        record.shots.set(id,image)
+      }
+      if(ticket!==version) return
+      shot=record.shots.get(id)
+      main.animate([{opacity:.1},{opacity:1}],250)
+      paint()
+    }
+    feedback(studioShot?'AI 棚拍完成':'AI 试穿完成')
+  } catch {
+    if(ticket!==version) return
+    feedback('生成失败 · 点此重试',()=>renderAI(studioShot))
+    toast('保留预览，可稍后重试')
+  } finally {
+    if(ticket===version) {
+      updateSave()
+      if(progress.onclick && shooting) save.textContent='导出预览 ↓'
+    }
+  }
+}
+function switchPerson(img) {
+  person=img
+  person.layer=whiteMatte(img)
+  results.clear()
+  $('#identity').textContent=img===original?'默认 · AI 写实模特':'已选择真人照片 · 本次会话'
+  $('#modelDialog').close()
+  preview()
+  if(enabled()) feedback('确认上传并试穿 ↗',()=>renderAI())
+}
+$('#modelBtn').onclick=()=>$('#modelDialog').showModal()
+$('#resetModel').onclick=()=>switchPerson(original)
+$('#portrait').onchange=async e=>{
+  const file=e.target.files[0]
+  if(!file) return
+  e.target.value=''
+  try {
+    const image=await photo(file)
+    switchPerson(await decode(jpeg(image)))
+  } catch {$('#identity').textContent='无法读取照片，请选择 JPEG 或 PNG'}
+}
+async function job(mode,images,prompt,base,token) {
   async function api(path,body) {
     const response=await fetch(base+'/api/'+path,{
       method:body?'POST':'GET',redirect:'error',signal:AbortSignal.timeout(35000),
@@ -281,15 +420,13 @@ async function generate(dataUrl,spec,base,token) {
     if(!response.ok) throw Error()
     return response.headers.get('content-type')?.startsWith('image/') ? response.blob() : response.json()
   }
-  const {url}=await api('upload',{dataUrl})
-  const {taskId}=await api('atelier/create',{
-    imageUrl:url,prompt:`Design a garment from this reference: ${spec}. Front view, symmetrical flat lay, collar centered at top, sleeves pointing down, fill square. Only the garment on solid chroma green #00ff00, no shadows, person, hanger or text.`
-  })
+  const imageUrls=await Promise.all(images.map(async dataUrl=>(await api('upload',{dataUrl})).url))
+  const {taskId}=await api('atelier/create',{mode,imageUrls,prompt})
   if(!taskId) throw Error()
-  for(let i=0;i<60;i++) {
+  for(let i=0;i<90;i++) {
     await wait(2000)
     const result=await api('atelier/status?taskId='+encodeURIComponent(taskId))
-    if(result instanceof Blob) return cutout(result)
+    if(result instanceof Blob) return result
     if(result.state==='fail') throw Error()
   }
   throw Error()
@@ -303,7 +440,8 @@ $('#generate').onclick=async()=>{
   try {
     if (key && worker) {
       toast('生成中 · 可继续试穿其他服装')
-      item.image=await generate(data,name,worker,key)
+      item.image=await cutout(await job('garment',[data],
+        `Design a garment from this reference: ${name}. Front view, symmetrical flat lay, collar centered at top, sleeves pointing down, fill square. Only garment on solid chroma green #00ff00, no shadows, person, hanger or text.`,worker,key))
       toast('新衣已入轨')
     } else {
       await wait(500)
@@ -322,7 +460,9 @@ function controls(id,labels,change) {
       box.querySelector('.active').classList.remove('active')
       b.classList.add('active')
       change(i)
-      paint()
+      preview()
+      if(!enabled() && pose) feedback("姿势变化需 AI 棚拍")
+      if(!shot && enabled()) feedback('已选参数 · 点 AI 棚拍生成')
     }
     box.append(b)
   })
@@ -332,11 +472,13 @@ controls('#scenes',['石灰岩','展厅','后台'],i=>room=i)
 function studio(on) {
   shooting=on
   main.classList.toggle('shoot',on)
-  paint()
+  preview()
+  if(enabled() && results.get(worn)?.pending.has('fit')) renderAI()
 }
 $('#shoot').onclick=()=>studio(true)
 $('#back').onclick=()=>studio(false)
-$('#save').onclick=()=>{
+save.onclick=()=>{
+  if(enabled() && !shot && !save.textContent.includes('预览')) return renderAI(true)
   main.animate([{opacity:0},{opacity:1}],260)
   const poster=canvas(1080,1920), c=ctx(poster)
   c.fillStyle='#f7f5ee'
@@ -353,8 +495,13 @@ $('#save').onclick=()=>{
   c.rect(0,0,900,1420)
   c.clip()
   background(c,900,1420)
-  figure(c,450,1330,2.48,false)
-  figure(c,450,1330,2.48,true)
+  if(shot) {
+    const width=1420*shot.width/shot.height
+    c.drawImage(shot,(900-width)/2,0,width,1420)
+  } else {
+    figure(c,450,1330,2.48,false)
+    figure(c,450,1330,2.48,true)
+  }
   c.restore()
   c.save()
   c.translate(1022,248)
@@ -376,7 +523,9 @@ $('#save').onclick=()=>{
     setTimeout(()=>URL.revokeObjectURL(a.href),30000)
   },'image/png')
 }
-Promise.all([...rooms,...models]).then(images=>{
+Promise.all([...rooms,...models,decode('model.png').catch(()=>null)]).then(images=>{
+  original=person=images.pop()
+  if(person) person.layer=whiteMatte(person)
   rooms.splice(0,3,...images.slice(0,3))
   models.splice(0,3,...images.slice(3))
   const colors=['#ad442a','#eee9dc','#33373b','#596956','#b59977','#53667a','#763e49']
@@ -386,6 +535,6 @@ Promise.all([...rooms,...models]).then(images=>{
     if(!i) worn=item
     hang(item)
   })
-  paint()
+  preview()
   window.addEventListener('resize',paint)
 }).catch(()=>toast('画面加载失败，请刷新'))

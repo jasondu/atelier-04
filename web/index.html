@@ -37,23 +37,35 @@ dialog::backdrop{background:#16151044}h2{margin:5px 0 20px;letter-spacing:-1px}
 #pad{display:block;width:min(100%,38dvh);margin:auto;aspect-ratio:1;touch-action:none;background:white;cursor:crosshair}
 label[for]{cursor:pointer;text-decoration:underline}output{position:absolute;top:32%;left:50%;transform:translateX(-50%);pointer-events:none;white-space:nowrap}
 @media(max-height:720px){#rail{height:120px;top:60px}header{height:58px}.item{width:82px}aside{bottom:90px}}
+#progress{position:absolute;bottom:144px;right:5%;font-size:11px;letter-spacing:0;background:#fffefaeb;border-radius:20px;padding:10px;color:#333;max-width:65vw}
+#progress:disabled{pointer-events:none}
+#modelDialog p{line-height:1.7}
+#modelDialog label{display:inline-block}
+#save:disabled{opacity:.6}
 </style>
 <main>
 <canvas class="stage" id="scene"></canvas><canvas class="stage" id="person"></canvas><canvas class="stage" id="look"></canvas>
-<header><strong>ATELIER / 04</strong><small>VOL. 01</small><button id="key">KEY ↗</button></header>
+<header><strong>ATELIER / 04</strong><button id="modelBtn">模特 ↗</button><button id="key">KEY ↗</button></header>
 <div id="rail"><div id="rack"><button id="add" aria-label="新增手稿">+</button></div></div>
 <aside class="edit">01 / FITTING<br>下拉到胸口高度或轻点试穿</aside>
 <div id="frame" class="studio">STUDIO · 50MM F/2.0</div>
 <section class="studio"><div id="poses"></div><div id="scenes"></div></section>
 <footer class="edit"><button id="sketch">＋ SKETCH</button><button class="dark" id="shoot">进入棚拍 ↗</button></footer>
 <footer class="studio"><button id="back">← 返回试衣</button><button class="dark" id="save">快门 / PNG ↓</button></footer>
-<output hidden></output>
+<button id="progress" hidden></button><output hidden></output>
 </main>
+<dialog id="modelDialog">
+<button class="close">✕</button><h2>MODEL / 模特</h2>
+<p id="identity">默认 · AI 写实模特</p>
+<p>选择有权使用的成年真人全身正面照，建议纯白背景，双手离开身体。开启 AI 后，试穿和棚拍的参考图将公开托管约一小时并发送给 Kie。</p>
+<label class="dark" for="portrait">选择真人照片</label><input hidden id="portrait" type="file" accept="image/png,image/jpeg,image/webp">
+<button id="resetModel">恢复默认</button>
+</dialog>
 <dialog id="settings">
 <button class="close">✕</button><h2>KEY / 连接设置</h2>
 <label>KIE.AI API KEY<input id="secret" type="password" autocomplete="off" placeholder="留空使用本地演示"></label>
 <label>WORKER URL<input id="endpoint" type="url" placeholder="https://…workers.dev"></label>
-<p>密钥保存在此浏览器，仅填写可信的 Worker 地址。配置密钥后，参考图将公开托管一小时并发送至 Kie。</p>
+<p>密钥保存在此浏览器，仅填写可信的 Worker 地址。配置后，换衣自动试穿，棚拍按快门生成，均消耗 Kie 额度。参考图含模特照片，将公开托管约一小时并发送至 Kie。</p>
 <button class="dark" id="apply">保存设置</button>
 </dialog>
 <dialog id="desk">
@@ -63,5 +75,5 @@ label[for]{cursor:pointer;text-decoration:underline}output{position:absolute;top
 <textarea id="spec" maxlength="300" placeholder="服装描述，例如朱红色短款夹克"></textarea>
 <button class="dark" id="generate">生成并挂入衣轨 ↑</button>
 </dialog>
-<script src="config.js"></script><script src="app.js?v=2"></script>
+<script src="config.js"></script><script src="app.js?v=3"></script>
 </html>
