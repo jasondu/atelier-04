@@ -1,5 +1,5 @@
 const validId = id => typeof id==='string' && /^[\w-]{1,160}$/.test(id)
-const validCache = id => typeof id==='string' && /^(garment|fitting|studio)-[a-f0-9]{64}$/.test(id)
+const validCache = id => typeof id==='string' && /^(garment|hanging|fitting|studio)-[a-f0-9]{64}$/.test(id)
 const jobs = 'https://api.kie.ai/api/v1/jobs/'
 const limit = 6 * 1024 * 1024
 const json = (data, status = 200) => Response.json(data, { status })
@@ -94,7 +94,7 @@ async function route(request, env) {
   } else {
     if (typeof body?.prompt !== 'string' || !body.prompt.trim() || body.prompt.length > 2000) return invalid()
     const mode = body.mode ?? 'garment'
-    const count = {garment:1, fitting:2, studio:3}[mode]
+    const count = {garment:1, hanging:2, fitting:2, studio:3}[mode]
     const refs = body.imageUrls ?? [body.imageUrl]
     if (!Array.isArray(refs) || refs.length !== count || refs.some(ref =>
       typeof ref !== 'string' || !ref.startsWith(url.origin + '/image/') ||
@@ -111,7 +111,7 @@ async function route(request, env) {
     init.method = 'POST'
     init.body = JSON.stringify({ model: 'nano-banana-3', input: {
       prompt: body.prompt, image_input: refs,
-      aspect_ratio: mode === 'garment' ? '1:1' : '9:16',
+      aspect_ratio: (mode === 'garment' || mode === 'hanging') ? '1:1' : '9:16',
       ...(mode !== 'studio' ? {background:'transparent', output_format:'png'} : {})
     } })
   }
