@@ -1,0 +1,49 @@
+name: Deploy Atelier
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: atelier-deploy
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node --check worker/src/index.js && node --check web/app.js
+      - name: Deploy Worker and configure client
+        working-directory: worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          KV_ID: ${{ secrets.ATELIER_KV_ID }}
+          NO_COLOR: '1'
+        run: |
+          set -eo pipefail
+          [[ "$KV_ID" =~ ^[0-9a-f]{32}$ ]]
+          sed -i "s/KV_NAMESPACE_ID/$KV_ID/" wrangler.toml
+          npx --yes wrangler@4 deploy | tee "$RUNNER_TEMP/deploy.log"
+          url=$(grep -Eo 'https://atelier-04\.[a-zA-Z0-9-]+\.workers\.dev' "$RUNNER_TEMP/deploy.log" | tail -1)
+          test -n "$url"
+          printf 'window.ATELIER_WORKER = "%s";\n' "$url" > ../web/config.js
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web
+  pages:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v4
+        id: publish
