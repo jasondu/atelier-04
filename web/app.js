@@ -10,7 +10,7 @@ function toast(message) {
   out.textContent = message
   out.hidden = false
   clearTimeout(timer)
-  timer = setTimeout(() => out.hidden = true, 3200)
+  timer = setTimeout(() => out.hidden = true, 2400)
 }
 async function decode(src) {
   const image = new Image()
@@ -559,6 +559,7 @@ function hang(item, first=false) {
 const pad = $('#pad'), pen = ctx(pad)
 let drawing=false, hasArt=false
 function clearPad() {
+  $('#deskStatus').textContent='可上传服装照片，也可以直接在下方画手稿。'
   pen.fillStyle='white'
   pen.fillRect(0,0,768,768)
   delete pad.sourceId
@@ -586,6 +587,7 @@ pad.onlostpointercapture=()=>drawing=false
 $('#file').onchange=async e=>{
   const file=e.target.files[0]
   if (!file) return
+  $('#deskStatus').textContent='正在读取图片…'
   const url=URL.createObjectURL(file)
   try {
     const img=await decode(url)
@@ -595,7 +597,8 @@ $('#file').onchange=async e=>{
     pad.sourceId=sourceId
     pen.drawImage(img,(768-img.width*k)/2,(768-img.height*k)/2,img.width*k,img.height*k)
     hasArt=true
-  } catch { toast('无法读取图片，请换一张') }
+    $('#deskStatus').textContent='参考图已就绪'
+  } catch { $('#deskStatus').textContent='无法读取图片，请换一张' }
   finally { URL.revokeObjectURL(url) }
 }
 document.querySelectorAll('.close').forEach(b=>b.onclick=()=>b.parentNode.close())
@@ -882,26 +885,35 @@ function beginScan(record) {
 }
 
 let feedbackTimer, noticeAnimation
-function feedback(message,action=null,brief=false) {
+function feedback(message,action=null,brief=false,delay=0) {
   clearTimeout(feedbackTimer)
   noticeAnimation?.cancel()
-  // Reuse the pagination space, leaving the floor clear for the model.
-  const notice=brief && !shooting
-  main.classList.toggle('fitNotice',notice)
-  if(notice) {
+  const line=$('aside')
+  function hide() {
+    line.classList.add('idle')
+    progress.hidden=true
+    progress.onclick=null
+    progress.disabled=true
+  }
+  if(!message || delay) {
+    hide()
+    if(message) feedbackTimer=setTimeout(()=>feedback(message,action,brief),delay)
+    return
+  }
+  line.classList.remove('idle')
+  progress.hidden=false
+  progress.textContent=message
+  progress.disabled=!action
+  progress.onclick=action
+  if(brief && !action) {
     if(!reduceMotion.matches) noticeAnimation=progress.animate([
       {opacity:0},{opacity:1,offset:.08},{opacity:1,offset:.82},{opacity:0}
     ],2000)
     feedbackTimer=setTimeout(()=>{
-      progress.hidden=true
-      main.classList.remove('fitNotice')
+      if(shooting && !studioRedo.hidden) progress.hidden=true
+      else hide()
     },2000)
   }
-  $('aside').classList.toggle('idle',!action && (message.includes('下拉') || (shooting && message==='AI 试穿完成')))
-  progress.hidden=!message
-  progress.textContent=message
-  progress.disabled=!action
-  progress.onclick=action
 }
 async function fingerprint(input) {
   const bytes=typeof input==='string'?new TextEncoder().encode(input):input
@@ -928,7 +940,7 @@ function preview(sceneOnly=false) {
   fit=results.get(worn)?.image
   if(fit) displayed={image:fit,item:worn}
   shot=shooting && results.get(currentLook())?.shots.get(pose+'-'+room)
-  feedback(shot?'AI 成片':enabled()?(fit?'AI 试穿完成':'下拉或轻点试穿'):'本地演示 · 下拉或轻点试穿',null,!!fit)
+  feedback(shot?'AI 成片':!shooting && enabled() && fit?'AI 试穿完成':'',null,true)
   updateSave()
   paint(sceneOnly)
 }
@@ -959,8 +971,11 @@ async function renderAI(studioShot=false,force=false) {
         record.started=Date.now()
         if(item===worn && model===person && !shooting) beginScan(record)
       }
-      if(ticket===version && mode==='studio') save.textContent='写真生成中…'
-      if(ticket===version && !scan) feedback(resuming?'继续查询原任务':mode==='studio'?'棚拍生成中 · 请稍候':'试穿生成中 · 请稍候')
+      if(ticket===version && !scan) {
+        const status=resuming?'正在恢复任务…':mode==='studio'?'写真生成中…':'试穿生成中…'
+        if(studioShot) save.textContent=status
+        else feedback(status)
+      }
     })
     const image=await photo(blob)
     image.revision=blob.revision
@@ -969,7 +984,8 @@ async function renderAI(studioShot=false,force=false) {
     return image
   }
   try {
-    feedback('正在检查已保存成片')
+    if(studioShot) feedback('')
+    else feedback('正在查找已保存的成片…',null,false,350)
     const parts=[model.sourceId||'atelier-model-v1',item.sourceId||await fingerprint(jpeg(item.image))]
     if(ticket!==version) return
     if(item===baseLook) record.image=model
@@ -1008,7 +1024,6 @@ async function renderAI(studioShot=false,force=false) {
     if(ticket!==version) return
     stopScan()
     feedback((error.stage || '图片处理失败')+' · 重试',()=>renderAI(studioShot,force))
-    toast('保留预览，可稍后重试')
   } finally {
     if(ticket===version) {
       updateSave()
@@ -1032,7 +1047,7 @@ $('#classic').onclick=async()=>{
   clearPortrait()
   const classic=await optional('model.png')
   if(selection || !modelDialog.open) return
-  if(!classic) return toast('暂时无法加载经典模特')
+  if(!classic) { modelStatus.textContent='暂时无法加载经典模特'; return }
   classic.sourceId='atelier-model-v1'
   switchPerson(classic)
   $('#identity').textContent='经典模特 · 可复用旧版试穿'
@@ -1242,7 +1257,7 @@ async function hangingView(item,base,token) {
   const blob=await job('hanging',[jpeg(item.image),jpeg(hanger)],prompt,base,token,'hanging-'+item.sourceId)
   item.hanging=await cutout(blob)
   item.refresh()
-  if(blob.unsaved) toast('悬挂图仅本页可用')
+  return !blob.unsaved
 }
 let generating=false
 $('#generate').onclick=async()=>{
@@ -1269,7 +1284,7 @@ $('#generate').onclick=async()=>{
       refresh()
       if(drape && hanger) {
         toast('已入轨 · 正在生成悬挂细节')
-        try { await hangingView(item,base,token) }
+        try { if(!await hangingView(item,base,token)) return toast('已入轨 · 悬挂图仅本页可用') }
         catch { toast('悬挂图暂不可用 · 单品仍可试穿'); return }
       }
       toast('新衣已入轨')
@@ -1344,7 +1359,7 @@ function choices(kind,entries) {
       markChoices()
       button.scrollIntoView({block:'nearest',inline:'nearest',behavior:reduceMotion.matches?'instant':'smooth'})
       preview(true)
-      if(!enabled() && pose) feedback('姿势变化需开启 AI 写真')
+      if(!enabled() && pose) feedback('姿势变化需开启 AI 写真',null,true)
     }
     strip.append(button)
   }

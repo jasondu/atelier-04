@@ -30,17 +30,12 @@ footer.edit:has(#redo:not([hidden])){width:min(204px,90vw)}
 footer.edit button:not([hidden]){position:relative;flex:1;padding:0;height:100%;display:grid;place-items:center}
 footer.edit button:not([hidden])+button:before{content:'';position:absolute;left:0;top:calc(50% - 12px);height:24px;width:1px;background:#352b2444}
 footer svg{width:26px;fill:none;stroke:currentColor;stroke-width:1.35;stroke-linejoin:round}
-main:not(.shoot) aside{border:none;bottom:calc(var(--foot) + 52px);justify-content:center;min-height:0;pointer-events:none}
-main:not(.shoot) aside span,main:not(.shoot) aside.idle{display:none}
-main:not(.shoot) aside button{background:#fff9edcf;border-radius:18px;min-height:32px;padding:6px 12px;pointer-events:auto;margin:0}
 .shoot #rail{transform:translateY(calc(-100% - var(--top) - 30px))}
 @media(max-height:540px){main{--depth:24dvh;--top:40px;--foot:4px}footer.edit{height:44px}}
 .loading:after{content:"ATELIER / 04";position:absolute;inset:0;display:grid;place-items:center;background:#e6dfd3;font:18px monospace;letter-spacing:3px;pointer-events:none}
 #light,#curtain{position:absolute;pointer-events:none}
 #light{filter:drop-shadow(0 0 2px #e2f5ff55)}
 main.scanning footer.edit{visibility:hidden}
-main.scanning aside{bottom:var(--foot);height:52px}
-main.scanning #progress:disabled{min-height:46px;padding:0 22px;border:1px solid #fff9;border-radius:40px;background:#fffaf0a6;backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);box-shadow:0 6px 22px #3b2b1721;color:#39352e;font:14px Arial;font-variant-numeric:tabular-nums}
 
 /* Keep the fitting floor anchor in layout while the controls leave. */
 footer.edit{transition:width .25s,opacity .22s,translate .35s,visibility .35s}
@@ -50,10 +45,6 @@ footer.edit{transition:width .25s,opacity .22s,translate .35s,visibility .35s}
 .shoot #caption{opacity:1;transition-delay:.36s}
 #back{font:13px system-ui;letter-spacing:0;min-height:44px}
 .shoot header,.shoot #caption{color:#241e17;text-shadow:0 0 10px #fffc,0 1px 3px #fffa}
-.shoot aside{top:calc(var(--top) + 26px);bottom:auto;left:4%;border:0;min-height:0;justify-content:flex-start}
-.shoot aside.idle{display:none}
-.shoot aside button{color:#302719;background:#fffaf0c7;border-radius:30px;padding:6px 12px;min-height:32px}
-.shoot #studioRedo{margin:0;white-space:nowrap}
 #director{--tile:clamp(48px,min(16vw,8dvh),96px);--gap:clamp(7px,2.7vw,16px);position:absolute;inset:auto 0 0;padding-bottom:var(--foot);color:white;pointer-events:none;isolation:isolate}
 #director:before{content:'';position:absolute;inset:-22% 0 0;z-index:-1;background:linear-gradient(transparent,#261d121f 30%,#23180d47 77%,#251c1014);opacity:0;transition:opacity .3s}
 .shoot #director:before{opacity:1}
@@ -87,8 +78,22 @@ footer.edit{transition:width .25s,opacity .22s,translate .35s,visibility .35s}
 #measurements strong{float:right;font:500 14px ui-monospace,monospace}
 #measurements input{display:block;height:36px;padding:0;margin:0;background:transparent;accent-color:#37352e;touch-action:pan-y;cursor:pointer}
 
-main.fitNotice #dots{visibility:hidden}
-main.fitNotice aside{top:calc(var(--top) + var(--depth));bottom:auto;pointer-events:none}
-main.fitNotice:not(.shoot) #progress{background:none;font:500 12px/20px Arial,sans-serif;letter-spacing:.03em;padding:0;min-height:20px;text-shadow:0 1px 5px #fff;pointer-events:none}
 footer.edit #redo{margin:0;min-height:0}
 @media(prefers-reduced-motion:reduce){footer.edit{transition:none}}
+
+/* Reserve one line between the rail and the head. Never place status over the feet. */
+aside{position:absolute;inset-inline:4%;top:calc(var(--top) + var(--depth));display:flex;align-items:center;justify-content:center;gap:10px;pointer-events:none}
+aside.idle{display:none}
+main:not(.shoot):not(.scanning):has(aside:not(.idle)) #dots{visibility:hidden}
+aside button,header output{font:500 12px/18px system-ui;letter-spacing:.02em;color:#30291f;text-shadow:0 1px 4px #fff,0 0 8px #fffc;padding:0}
+aside button:disabled{opacity:1;-webkit-text-fill-color:currentColor;pointer-events:none;min-height:20px}
+aside button:enabled{pointer-events:auto;text-decoration:underline;text-underline-offset:4px;text-decoration-thickness:1px;min-height:44px;margin-block:-12px;padding-inline:6px}
+header output{pointer-events:none;min-width:0;max-width:80%;text-wrap:balance}
+header:has(output:not([hidden])) strong{display:none}
+header button{flex-shrink:0}
+.shoot aside{top:var(--top);justify-content:flex-start}
+.shoot:has(aside:not(.idle) #progress:not([hidden])) #caption{opacity:0;transition:none}
+#studioRedo{white-space:nowrap;margin-left:auto}
+main.scanning aside{top:auto;bottom:var(--foot);height:52px}
+main.scanning #progress:disabled{font:500 14px system-ui;font-variant-numeric:tabular-nums}
+#deskStatus,#modelStatus{line-height:1.6;color:#595448}
