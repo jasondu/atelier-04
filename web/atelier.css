@@ -74,3 +74,11 @@ footer.edit{transition:opacity .22s,translate .35s,visibility .35s}
   #director section{min-width:0;margin:0}
   #save{grid-column:1/-1;min-height:40px;padding:5px 20px}
 }
+
+#modelDialog p{line-height:1.6}
+#portraitPanel{margin-top:16px;padding-top:14px;border-top:1px solid #28241d24}
+#portraitPreview{display:block;margin:auto;max-width:100%;max-height:min(22dvh,180px);border-radius:8px}
+#makeModel{width:100%}
+#makeModel:disabled{opacity:.55;cursor:progress}
+#modelStatus{color:#595448}
+#modelDialog label[for=portrait]{display:block;text-align:center;text-decoration:none}

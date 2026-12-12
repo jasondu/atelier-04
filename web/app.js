@@ -583,7 +583,7 @@ $('#apply').onclick=()=>{
 $('#endpoint').oninput=e=>e.target.setCustomValidity('')
 
 // Normalize transparent assets and legacy green-screen results at the collar.
-async function cutout(blob) {
+async function cutout(blob,fullBody=false) {
   const url=URL.createObjectURL(blob)
   try {
     const img=await decode(url)
@@ -601,6 +601,14 @@ async function cutout(blob) {
         if(seen[j]) return
         seen[j]=1
         const i=j*4
+        // Some portrait results arrive on white. Only remove connected backdrop.
+        if(fullBody) {
+          const light=Math.min(p[i],p[i+1],p[i+2])
+          if(light<239) return
+          p[i+3]*=Math.max(0,(252-light)/13)
+          if(light>=244) stack[n++]=j
+          return
+        }
         const excess=p[i+1]-Math.max(p[i],p[i+2])
         if(excess<24 || p[i+1]<110) return
         const alpha=1-Math.min(1,(excess-24)/130)
@@ -626,6 +634,13 @@ async function cutout(blob) {
     }
     if(r<=l || b<=t) throw Error()
     c.putImageData(pixels,0,0)
+    if(fullBody) {
+      const width=r-l+1,height=b-t+1
+      if(width>=height || (width===w && height===h)) throw Error()
+      const body=canvas(width+4,height+4)
+      ctx(body).drawImage(tmp,l,t,width,height,2,2,width,height)
+      return body
+    }
     const out=canvas(600,600), dest=ctx(out)
     dest.imageSmoothingQuality='high'
     const ratio=Math.min(590/(r-l+1),578/(b-t+1))
@@ -919,12 +934,12 @@ async function renderAI(studioShot=false,force=false) {
     }
   }
 }
-function switchPerson(img) {
+function switchPerson(img,generated=false) {
   person=img
-  person.layer=img===original?original.layer:whiteMatte(img)
+  person.layer=generated?img:img===original?original.layer:whiteMatte(img)
   displayed=null
   results.clear()
-  $('#identity').textContent=img===original?'默认 · AI 写实模特':'已选择真人照片 · 本次会话'
+  $('#identity').textContent=img===original?'默认 · AI 写实模特':generated?'AI 全身模特 · 本次会话':'已选择真人照片 · 本次会话'
   $('#modelDialog').close()
   preview()
   if(enabled()) feedback('确认上传并试穿 ↗',()=>renderAI())
@@ -932,22 +947,79 @@ function switchPerson(img) {
 $('#modelBtn').onclick=()=>worn?$('#modelDialog').showModal():toast('正在准备工作室')
 $('#resetModel').onclick=()=>original && switchPerson(original)
 $('#classic').onclick=async()=>{
+  clearPortrait()
   const classic=await optional('model.png')
+  if(selection || !modelDialog.open) return
   if(!classic) return toast('暂时无法加载经典模特')
   classic.sourceId='atelier-model-v1'
   switchPerson(classic)
   $('#identity').textContent='经典模特 · 可复用旧版试穿'
 }
+const modelPrompt=`Use this single adult portrait as identity reference. Create one photorealistic full-length fitting model, preserving exact facial features, age, skin tone, hair and visible body proportions. Infer missing anatomy naturally. Ignore source background, pose, selfie distortion, phone and outfit. Dress in a plain fitted taupe crew-neck T-shirt and straight light beige jeans. Neutral expression facing camera, upright relaxed symmetric stance, arms slightly away from torso, fingers visible, bare feet flat slightly apart. Entire crown to soles visible with small margins, centered, level 70mm camera, diffuse daylight from right. Transparent alpha PNG, no props, floor, shadows or text. If transparency unavailable use pure white.`
+const modelDialog=$('#modelDialog'), modelStatus=$('#modelStatus'), makeModel=$('#makeModel')
+let selection
+function clearPortrait() {
+  selection=null
+  $('#portraitPanel').hidden=true
+  $('#portraitPreview').src=''
+  modelStatus.textContent=''
+}
+modelDialog.onclose=clearPortrait
 $('#portrait').onchange=async e=>{
   const file=e.target.files[0]
   if(!file) return
   e.target.value=''
+  clearPortrait()
+  const current=selection={}
+  modelStatus.textContent='正在读取照片…'
   try {
-    const image=await photo(file)
-    const portrait=await decode(jpeg(image))
-    portrait.sourceId=await fingerprint(await file.arrayBuffer())
-    switchPerson(portrait)
-  } catch {$('#identity').textContent='无法读取照片，请选择 JPEG 或 PNG'}
+    const data=jpeg(await photo(file))
+    if(selection!==current) return
+    current.data=data
+    $('#portraitPreview').src=data
+    $('#portraitPanel').hidden=false
+    makeModel.disabled=false
+    makeModel.textContent=enabled()?'Nano Banana 3 · 生成全身模特':'配置 KEY 后生成'
+    $('#localModel').hidden=enabled()
+    modelStatus.textContent='仅本机预览 · 尚未上传'
+  } catch {
+    if(selection===current) modelStatus.textContent='无法读取照片，请换用 JPEG 或 PNG'
+  }
+}
+$('#localModel').onclick=async()=>{
+  const current=selection
+  if(!current?.data || enabled()) return
+  try {
+    const image=await decode(current.data)
+    image.sourceId=await fingerprint(current.data)
+    if(current===selection && modelDialog.open) switchPerson(image)
+  } catch { if(selection===current) modelStatus.textContent='无法读取照片' }
+}
+makeModel.onclick=async()=>{
+  const current=selection
+  if(!current?.data || makeModel.disabled) return
+  if(!enabled()) return $('#key').onclick()
+  const active=()=>current===selection && modelDialog.open
+  makeModel.disabled=true
+  modelStatus.textContent='正在查找已生成的模特…'
+  try {
+    const id='model-'+await fingerprint('portrait-v1:'+current.data)
+    if(!active()) return
+    const blob=await job('model',[current.data],modelPrompt,worker,key,id,false,resuming=>{
+      if(active()) modelStatus.textContent=resuming?'正在恢复生成任务…':'正在生成全身模特… 可稍后重选同一张照片查看'
+    })
+    if(!active()) return
+    const body=await cutout(blob,true)
+    if(!active()) return
+    body.sourceId=id+'-'+(blob.revision||await fingerprint(await blob.arrayBuffer()))
+    if(!active()) return
+    switchPerson(body,true)
+    toast(blob.hit?'已复用全身模特':blob.unsaved?'模特已生成，未能缓存':'全身模特已就绪')
+  } catch(error) {
+    if(active()) modelStatus.textContent=error.stage?error.stage+'，请稍后重试':'无法处理生成结果，请换一张清晰单人照'
+  } finally {
+    if(current===selection) makeModel.disabled=false
+  }
 }
 const requests=new Map()
 async function receiptPrefix(base,token) {
@@ -961,7 +1033,7 @@ async function recoverJobs() {
   for(const name of Object.keys(localStorage)) {
     if(!name.startsWith(prefix)) continue
     const id=name.slice(prefix.length)
-    if(!/^(garment|hanging|studio|fitting)-[a-f0-9]{64}$/.test(id)) continue
+    if(!/^(model|garment|hanging|studio|fitting)-[a-f0-9]{64}$/.test(id)) continue
     try {
       const result=await job(id.split('-')[0],null,'',worker,key,id)
       if(result && !result.unsaved) {
