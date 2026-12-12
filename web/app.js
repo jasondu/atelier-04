@@ -400,10 +400,10 @@ $('#undoLook').onclick=()=>{
   preview()
   feedback('')
 }
-function wear(item) {
+function wear(item,replaceAll=false) {
   if(!item.kind && item.button && enabled()) return askKind(item)
   const previous=enabled()?displayed?.item:worn
-  worn=combine(dressed?previous:null,item)
+  worn=replaceAll?item:combine(dressed?previous:null,item)
   dressed=true
   markWorn()
   if(!enabled()) rememberLook(worn)
@@ -694,7 +694,7 @@ function restoredKind(id) {
   return id.startsWith('a719c0d')?kindCodes[Number(id[7])]:localKind(id)
 }
 const pieces=$('#pieces'), inspect=$('#inspect'), generate=$('#generate')
-let whole=false, draftVersion=0, identifying=false, reading=false, photoUpload
+let draftVersion=0, identifying=false, reading=false, photoUpload
 // Reuse the public reference within its one-hour lifetime, never across accounts.
 async function outfitURL(data,base,token,upload) {
   if(photoUpload?.data===data && photoUpload.base===base && photoUpload.token===token && photoUpload.until>Date.now()) return photoUpload.url
@@ -705,7 +705,6 @@ async function outfitURL(data,base,token,upload) {
   return url
 }
 function selectedPieces() {
-  if(whole) return [{kind:'set',label:''}]
   return Array.from(pieces.children).filter(row=>row.children[0].checked).map(row=>({
     row,kind:row.children[1].value,label:row.children[2].value.trim()
   }))
@@ -714,14 +713,14 @@ function estimate() {
   const active=enabled() && !!pad.sourceId
   $('#splitPanel').hidden=!active
   const list=active?selectedPieces():[]
-  const count=active?list.length:1
+  const count=active?list.length:Number(!!pad.sourceId)
   const unique=new Set(list.map(i=>i.kind+':'+i.label))
   const duplicate=unique.size!==list.length
-  const extra=!whole && $('#drape').checked && !$('#drape').disabled
+  const extra=$('#drape').checked && !$('#drape').disabled
   $('#estimate').textContent=duplicate?'同类单品请用颜色或位置区分':count?
-    '已选 '+count+' 件 · 最多生成 '+count*(extra?2:1)+' 张，缓存命中免生成。':'请先识别穿搭或手动添加单品。'
+    '已选 '+count+' 件 · 最多生成 '+count*(extra?2:1)+' 张，缓存命中免生成。':identifying?'':'请勾选要提取的单品。'
   generate.disabled=reading || generating || identifying || !count || duplicate
-  generate.textContent=active && count?(whole?'整套提取':'提取 '+count+' 件')+'并挂入衣轨 ↑':'提取并挂入衣轨 ↑'
+  generate.textContent=!active?'本地演示 · 挂入衣轨':identifying?'正在识别…':'提取 '+count+' 件并挂入衣轨 ↑'
   inspect.disabled=reading || identifying
   $('#addPiece').disabled=identifying || pieces.children?.length>=8
 }
@@ -743,31 +742,26 @@ function addRow(kind='top',label='') {
   row.append(box,select,input)
   pieces.append(row)
 }
-function setMode(value) {
-  whole=value
-  $('#drape').disabled=whole || !enabled() || !hanger
-  $('#separate').setAttribute('aria-pressed',String(!whole))
-  $('#together').setAttribute('aria-pressed',String(whole))
-  $('#pieceEditor').hidden=whole
-  estimate()
-}
 function resetPieces() {
   draftVersion++
   reading=identifying=false
   photoUpload=null
   pieces.textContent=''
-  $('#inspectStatus').textContent='识别可能消耗额度，也可手动添加。'
-  setMode(false)
+  $('#inspectStatus').textContent=''
+  $('#batchStatus').textContent=''
+  $('#drape').disabled=!enabled() || !hanger
+  estimate()
 }
-$('#separate').onclick=()=>setMode(false)
-$('#together').onclick=()=>setMode(true)
 $('#addPiece').onclick=()=>{addRow();estimate()}
 pieces.oninput=$('#drape').onchange=estimate
-inspect.onclick=async()=>{
+inspect.onclick=identifyPhoto
+async function identifyPhoto(){
   if(identifying || !pad.sourceId || !enabled()) return
   if(pieces.children.length && !confirm('重新识别将替换当前清单，继续吗？')) return
   const ticket=++draftVersion, base=worker, token=key
   const status=$('#inspectStatus')
+  retryGroup=null
+  $('#batchStatus').textContent=''
   identifying=true
   status.textContent='正在识别单品…'
   estimate()
@@ -786,32 +780,76 @@ inspect.onclick=async()=>{
     if(!items.length) {status.textContent='未识别到衣服，可手动添加。';return}
     pieces.textContent=''
     for(const item of items) addRow(item.kind,item.label)
-    status.textContent='已识别 '+items.length+' 件，请核对类别和描述后勾选。'
+    status.textContent='已识别 '+items.length+' 件，已全部勾选，可修改或取消。'
   } catch {
-    if(ticket===draftVersion) status.textContent='识别暂不可用，可手动添加或保留整套。'
+    if(ticket===draftVersion) status.textContent='识别暂不可用，可重试或手动补充。'
   } finally {
     if(ticket===draftVersion) {identifying=false;estimate()}
   }
 }
+// Only keep opaque garment IDs locally. Resolve them against the active wardrobe.
+const savedLooks=$('#savedLooks')
+let groups=[]
+try {
+  const saved=JSON.parse(localStorage.getItem('atelier.groups')||'[]')
+  if(Array.isArray(saved)) groups=saved.filter(g=>Array.isArray(g) && g.length>=2 && g.length<=3 && g.every(id=>/^[a-f0-9]{64}$/.test(id))).slice(0,20)
+} catch {}
+function showGroups() {
+  savedLooks.textContent=''
+  if(!enabled()) return
+  for(const ids of groups) {
+    const clothes=ids.map(id=>items.get(rack.querySelector('[data-cloud="'+id+'"]')))
+    if(clothes.some(item=>!item)) continue
+    const look=clothes.reduce(combine)
+    if(look.layers?.length!==ids.length) continue
+    const button=document.createElement('button'), detail=document.createElement('small')
+    button.textContent='一键试穿原搭配 ↗'
+    detail.textContent=clothes.map(i=>i.name).join(' · ')+'（未缓存时生成 1 张）'
+    button.append(detail)
+    button.onclick=()=>{
+      $('#desk').close()
+      return wear(look,true)
+    }
+    savedLooks.append(button)
+  }
+}
+function rememberGroup(clothes) {
+  if(clothes.length<2) return
+  const look=clothes.reduce(combine)
+  if(look.layers?.length!==clothes.length) {
+    $('#batchStatus').textContent='单品已入轨。类别冲突，请勾选一套兼容的单品后再次提取，已入轨的单品会复用。'
+    return
+  }
+  const ids=look.layers.map(i=>i.sourceId)
+  groups=[ids,...groups.filter(g=>g.join()!==ids.join())].slice(0,20)
+  try { localStorage.setItem('atelier.groups',JSON.stringify(groups)) } catch {}
+}
+let retryGroup
 async function extractBatch() {
   const list=selectedPieces(), draft=pad.sourceId, data=pad.toDataURL('image/jpeg',.92)
   if(!list.length || generate.disabled) return
   const base=worker, token=key, spec=$('#spec').value.trim(), extra=$('#drape').checked && !!hanger
   generating=add.disabled=generate.disabled=true
-  $('#desk').close()
+  const form=$('#photoForm'), status=$('#batchStatus')
+  form.inert=true
+  generate.textContent='正在提取…'
+  savedLooks.hidden=true
+  const signature=JSON.stringify([draft,spec,list.map(i=>[i.kind,i.label])])
+  const ready=retryGroup?.signature===signature?retryGroup.ready.slice():[]
+  retryGroup=null
   let done=0, warnings=0
   const failed=[]
   try {
     for(const {kind,label,row} of list) {
-      $('#extractTip').textContent='提取 '+(++done)+' / '+list.length
+      status.textContent=$('#extractTip').textContent='提取 '+(++done)+' / '+list.length
+      generate.textContent=status.textContent
       try {
         const hash=await fingerprint(JSON.stringify(['split-v1',draft,kind,label,spec]))
         const sourceId='a719c0d'+kindCodes.indexOf(kind)+hash.slice(8)
         const existing=rack.querySelector('[data-cloud="'+sourceId+'"]')
         let item=existing && items.get(existing)
         if(!item) {
-          const target=kind==='set'?'Extract the complete outfit as one matching set, arranged vertically as worn. Include all visible clothing layers.':
-            'Isolate ONLY the '+targets[kind]+' ('+label+'). Exclude every other garment including overlapping layers. Reconstruct its hidden parts naturally.'
+          const target='Isolate ONLY the '+targets[kind]+' ('+label+'). Exclude every other garment including overlapping layers. Reconstruct its hidden parts naturally.'
           const prompt=target+' Front-facing catalog flat lay. Preserve exact silhouette, seams, fabric, sleeve and hem length, print and color. Show entire piece centered, waist or collar at top. No person, accessories, props, hanger, text or shadows. Transparent background. Reference notes: '+spec
           const blob=await job('garment',[data],prompt,base,token,'garment-'+sourceId)
           const image=await cutout(blob)
@@ -824,20 +862,28 @@ async function extractBatch() {
             if(!reduceMotion.matches) item.button.firstChild.animate([{opacity:0,rotate:'-4deg'},{opacity:1,rotate:'2deg'},{rotate:'0deg'}],550)
           }
         }
-        if(extra && !item.hanging && kind!=='set') {
+        ready.push(item)
+        if(extra && !item.hanging) {
           try {if(!await hangingView(item,base,token)) warnings++}
           catch {warnings++}
         }
       } catch { failed.push(row) }
     }
     const failures=failed.length
-    if(failures && !whole) {
+    if(failures) {
       for(const {row} of list) row.children[0].checked=failed.includes(row)
-      $('#inspectStatus').textContent='已勾选失败的 '+failures+' 件，可单独重试。'
-    } else if(!whole) $('#inspectStatus').textContent='已完成，可继续勾选其他单品。'
-    toast(failures?(done-failures)+' 件就绪 · '+failures+' 件失败，可重选失败项重试':
-      done+' 件已就绪'+(warnings?' · 部分细节或缓存未保存':''))
+      retryGroup={ready,signature:JSON.stringify([draft,spec,selectedPieces().map(i=>[i.kind,i.label])])}
+      status.textContent=ready.length+' 件就绪 · 已勾选失败的 '+failures+' 件，可单独重试。'
+    } else {
+      status.textContent=ready.length+' 件已挂入衣轨'+(warnings?' · 部分细节或缓存未保存':'')
+      rememberGroup(ready)
+    }
+    showGroups()
+    if(!$('#desk').open) toast(status.textContent+' · 点击空衣架查看')
   } finally {
+    form.inert=false
+    savedLooks.hidden=false
+    if($('#desk').open) (savedLooks.firstChild || status).scrollIntoView({block:'nearest'})
     generating=add.disabled=false
     $('#extractTip').textContent='点击提取衣服'
     estimate()
@@ -845,36 +891,21 @@ async function extractBatch() {
 }
 
 const pad = $('#pad'), pen = ctx(pad)
-let drawing=false, hasArt=false
 function clearPad() {
-  $('#deskStatus').textContent='可上传服装照片，也可以直接在下方画手稿。'
+  $('#deskStatus').textContent=enabled()?'选图后自动识别，可能消耗额度。照片将通过约一小时有效的公开链接发送给 Kie。确认提取后才会逐件生成。':'本地演示 · 配置 KEY 后可自动识别和拆分单品'
   pen.fillStyle='white'
   pen.fillRect(0,0,768,768)
   delete pad.sourceId
+  pad.hidden=$('#clear').hidden=generate.hidden=true
+  $('#spec').value=$('#file').value=''
+  retryGroup=null
   resetPieces()
-  hasArt=false
-  $('#file').value=''
 }
 $('#clear').onclick=clearPad
-pad.onpointerdown=e=>{
-  if(pad.sourceId) return
-  drawing=true
-  pad.setPointerCapture(e.pointerId)
-  pen.lineWidth=6
-  pen.lineCap='round'
-  pen.beginPath()
-  pen.moveTo(e.offsetX*768/pad.clientWidth,e.offsetY*768/pad.clientHeight)
-}
-pad.onpointermove=e=>{
-  if (!drawing) return
-  pen.lineTo(e.offsetX*768/pad.clientWidth,e.offsetY*768/pad.clientHeight)
-  pen.stroke()
-  hasArt=true
-}
-pad.onlostpointercapture=()=>drawing=false
 $('#file').onchange=async e=>{
   const file=e.target.files[0]
   if (!file) return
+  clearPad()
   const ticket=++draftVersion
   reading=true
   identifying=false
@@ -886,12 +917,16 @@ $('#file').onchange=async e=>{
     const sourceId=await fingerprint(await file.arrayBuffer())
     if(ticket!==draftVersion) return
     const k=768/Math.max(img.width,img.height)
-    clearPad()
+    reading=false
+    pad.hidden=$('#clear').hidden=generate.hidden=false
     pad.sourceId=sourceId
     estimate()
     pen.drawImage(img,(768-img.width*k)/2,(768-img.height*k)/2,img.width*k,img.height*k)
-    hasArt=true
-    $('#deskStatus').textContent=enabled()?'识别或提取会将照片通过约一小时有效的公开链接发给 Kie。':'本地演示 · 配置 KEY 后可识别和拆分单品'
+    if(enabled()) {
+      $("#deskStatus").textContent='照片已加载 · 确认提取后逐件生成'
+      await identifyPhoto()
+    }
+    else $('#deskStatus').textContent='本地演示 · 仅预览，不拆分单品'
   } catch {
     if(ticket===draftVersion) {
       reading=false
@@ -907,7 +942,8 @@ add.onclick=e=>{
   if(e?.detail) return
   cancelRail()
   if(!worn) return toast('正在准备工作室')
-  $('#drape').disabled=whole||!enabled()||!hanger
+  showGroups()
+  $('#drape').disabled=!enabled()||!hanger
   estimate()
   $('#desk').showModal()
 }
@@ -1582,50 +1618,13 @@ async function hangingView(item,base,token) {
 }
 let generating=false
 clearPad()
-$('#generate').onclick=async()=>{
-  if(generating || identifying) return
-  if(enabled() && pad.sourceId) return extractBatch()
-  const drape=$('#drape').checked && enabled() && !!hanger
-  const base=worker,token=key
-  generating=true
-  $('#generate').disabled=true
-  $('#add').disabled=true
-  $('#extractTip').textContent='提取中…'
-  const name=$('#spec').value.trim()||'Custom study'
-  const item={name,image:sample('#b95331',hasArt?pad:null),pending:true}
-  const data=pad.toDataURL('image/jpeg',.92)
-  const draft=pad.sourceId || pad.toDataURL('image/png')
+generate.onclick=()=>{
+  if(generating || identifying || reading || !pad.sourceId) return
+  if(enabled()) return extractBatch()
+  hang({name:'本地预览',image:sample('#b95331',pad)},true)
+  rack.scrollLeft=0
   $('#desk').close()
-  const refresh=hang(item,true)
-  try {
-    if (key && worker) {
-      item.sourceId=await fingerprint(JSON.stringify([draft,name]))
-      item.kind=localKind(item.sourceId)
-      toast('正在查找或生成服装')
-      item.image=await cutout(await job('garment',[data],
-        `Design a garment from this reference: ${name}. Front view, symmetrical flat lay, collar centered at top, sleeves pointing down, fill square. Preserve sleeve length, neck opening, silhouette, hem, texture and trim from reference. Only the garment, transparent alpha background, no shadows, person, hanger or text.`,worker,key,'garment-'+item.sourceId))
-      item.pending=false
-      refresh()
-      if(drape && hanger) {
-        toast('已入轨 · 正在生成悬挂细节')
-        try { if(!await hangingView(item,base,token)) return toast('已入轨 · 悬挂图仅本页可用') }
-        catch { toast('悬挂图暂不可用 · 单品仍可试穿'); return }
-      }
-      toast('新衣已入轨')
-    } else {
-      await wait(500)
-      toast('本地演示 · 已挂入衣轨')
-    }
-  } catch { delete item.sourceId; toast('生成失败 · 已保留本地试穿稿') }
-  finally {
-    item.pending=false
-    refresh()
-    generating=false
-    $('#generate').disabled=false
-    $('#add').disabled=false
-    $('#extractTip').textContent='点击提取衣服'
-    if(!reduceMotion.matches) item.button.firstChild.animate([{opacity:.45,rotate:'-4deg'},{opacity:1,rotate:'2deg'},{rotate:'0deg'}],550)
-  }
+  toast('本地演示 · 已挂入衣轨')
 }
 // IDs 0–2 are already part of saved look keys. Display order is independent.
 const poseChoices=[

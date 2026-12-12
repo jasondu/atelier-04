@@ -21,7 +21,9 @@ header strong{font:500 clamp(13px,3.9vw,21px) monospace;letter-spacing:.02em}
 .item{width:var(--span);height:100%;overflow:visible}
 .item canvas{position:absolute;left:50%;top:0;translate:-50% 0;width:calc(var(--depth)*.69);height:100%;max-width:42vw;transform-origin:center 14px;filter:drop-shadow(-4px 5px 4px #27190b40)}
 .item[aria-pressed=true]:after{display:none}
-#dots{position:absolute;top:calc(var(--top) + var(--depth));left:50%;transform:translateX(-50%);display:flex;gap:8px;padding:6px}
+#dots{position:absolute;top:100%;pointer-events:none;transition:opacity .28s ease .37s;left:50%;transform:translateX(-50%);display:flex;gap:8px;padding:6px}
+.shoot #dots{opacity:0;transition-delay:0s}
+@media(prefers-reduced-motion:reduce){#dots{transition:none}}
 #dots i{width:6px;height:6px;border-radius:50%;background:#fff7}
 #dots .active{background:white;box-shadow:0 1px 5px #65533c40}
 footer.edit{border:1px solid #fff9;background:var(--glass);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);box-shadow:0 8px 24px #3b2b171c,inset 0 1px #fff6}
@@ -103,9 +105,6 @@ main.scanning #progress:disabled{font:500 14px system-ui;font-variant-numeric:ta
 
 #desk{max-height:90dvh;overflow:auto;overscroll-behavior:contain}
 #desk:has(#splitPanel:not([hidden])) #pad{width:min(100%,23dvh)}
-#extractModes{display:flex;padding:3px;background:#312c2310;border-radius:24px;margin-top:8px}
-#extractModes button{flex:1;border-radius:21px;font-weight:500}
-#extractModes [aria-pressed=true]{background:#fffdf8;box-shadow:0 1px 5px #332a201a}
 #pieceEditor>button{padding:13px 6px;min-height:44px}
 #inspect{color:#755134}
 #pieces>div{display:grid;grid-template-columns:30px 84px 1fr;align-items:center;gap:4px;border-top:1px solid #342a2017}
@@ -122,3 +121,10 @@ main.scanning #progress:disabled{font:500 14px system-ui;font-variant-numeric:ta
 #kindChoices{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 #kindChoices button{border:1px solid #30291f26;border-radius:12px;min-height:46px;background:#ffffff62;font-weight:500}
 #kindChoices button:active{background:#30291f;color:#fff}
+#desk #file{background:#322b2010;border-radius:10px;font:inherit}
+#desk #file::file-selector-button{border:0;background:none;color:inherit;font:inherit;cursor:pointer}
+#desk #clear{display:block;margin:auto;min-height:40px}
+#desk #clear[hidden]{display:none}
+#desk #generate:disabled{opacity:.55}
+#savedLooks button{display:block;width:100%;min-height:48px;border-top:1px solid #28241d24;text-align:left;line-height:1.6;overflow-wrap:anywhere}
+#savedLooks small{display:block;font:400 12px/1.6 system-ui;color:#655e55}
