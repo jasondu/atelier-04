@@ -22,6 +22,11 @@ function diagnostic(code, message='') {
   return 'Kie ' + (/^[0-9]{3,6}$/.test(code) ? code : '') + ' ' + reason
 }
 
+async function digest(text) {
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
+  return Array.from(new Uint8Array(hash), n=>n.toString(16).padStart(2,'0')).join('')
+}
+
 async function route(request, env) {
   const url = new URL(request.url)
   const path = url.pathname
@@ -31,6 +36,29 @@ async function route(request, env) {
     return value ? new Response(value, { headers: { 'Content-Type': metadata.type } }) : new Response(null, { status: 404 })
   }
 
+  // Private results never share the public /image/ namespace or the fallback key.
+  const cache = path === '/api/atelier/cache'
+  const owner = request.headers.get('X-Kie-Api-Key')?.trim()
+  if (get && path==='/api/atelier/wardrobe') {
+    if(!owner) return invalid()
+    const prefix='looks:v1:'+await digest(owner)+':garment-'
+    const cursor=url.searchParams.get('cursor')||undefined
+    const page=await env.IMAGES.list({prefix,cursor,limit:12})
+    return json({ids:page.keys.map(k=>k.name.slice(prefix.length)),cursor:page.cursor})
+  }
+  const cacheId = url.searchParams.get('cache')
+  let storage
+  if (cache || cacheId) {
+    if (!owner || !get || !/^(garment|fitting|studio)-[a-f0-9]{64}$/.test(cacheId || '')) return invalid()
+    storage = 'looks:v1:' + await digest(owner) + ':' + cacheId
+    if (cache) {
+      const saved = await env.IMAGES.getWithMetadata(storage, 'arrayBuffer')
+      if (!saved.value) return new Response(null,{status:204})
+      return new Response(saved.value,{headers:{
+        'Content-Type':saved.metadata.type,'X-Atelier-Version':saved.metadata.revision
+      }})
+    }
+  }
   const upload = path === '/api/upload'
   const status = path === '/api/atelier/status'
   if (!(get && status || request.method === 'POST' && (upload || path === '/api/atelier/create'))) return invalid()
@@ -105,6 +133,18 @@ async function route(request, env) {
   const file = await fetch(link, { redirect: 'manual', signal: AbortSignal.timeout(20000) })
   const type = file.headers.get('content-type') || ''
   if (!file.ok || !/^image\/(png|jpeg|webp)\b/.test(type)) return json({ error: 'Invalid output' }, 502)
+  if (storage) {
+    const bytes=await file.arrayBuffer()
+    if (!bytes.byteLength) return json({error:'Empty image'},502)
+    const revision=await digest(url.searchParams.get('taskId'))
+    const headers={'Content-Type':type,'X-Atelier-Version':revision}
+    try {
+      await env.IMAGES.put(storage, bytes, {metadata:{type,revision}})
+    } catch {
+      headers['X-Atelier-Storage']='failed'
+    }
+    return new Response(bytes,{headers})
+  }
   return new Response(file.body, { headers: { 'Content-Type': type } })
 }
 
@@ -121,6 +161,7 @@ export default {
     }
     const headers = response.headers
     headers.set('Access-Control-Allow-Origin', env.SITE_ORIGIN)
+    headers.set('Access-Control-Expose-Headers','X-Atelier-Version, X-Atelier-Storage')
     headers.set('Access-Control-Allow-Headers', 'Content-Type, X-Kie-Api-Key')
     headers.set('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
     headers.set('X-Content-Type-Options', 'nosniff')
