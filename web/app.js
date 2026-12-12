@@ -160,6 +160,92 @@ $('#backdrop').onclick=()=>{
   $('#backdrop').textContent='背景 · '+roomNames[fittingRoom]
   paintBackground()
 }
+// All positions are in the same 500-unit space as the fitting anchor.
+const grounding=new WeakMap()
+function groundLayer(image) {
+  if(grounding.has(image)) return grounding.get(image)
+  const w=Math.max(1,Math.round(Math.min(350,500*image.width/image.height)))
+  const mask=canvas(w,500), m=ctx(mask)
+  m.drawImage(image,0,0,w,500)
+  const pixels=m.getImageData(0,0,w,500).data
+  const bottom=new Uint16Array(w)
+  let floor=0
+  // Ignore translucent halos and isolated specks below the toes.
+  for(let y=499;y>=0;y--) {
+    let run=0
+    for(let x=0;x<w;x++) {
+      run=pixels[(y*w+x)*4+3]>=150?run+1:0
+      if(run<3) continue
+      for(let i=x-2;i<=x;i++) if(!bottom[i]) bottom[i]=y+1
+      if(!floor) floor=y+1
+    }
+    if(floor && y<floor-24) break
+  }
+  const feet=[]
+  let left=-1, right=-1
+  for(let x=0;x<=w;x++) {
+    if(bottom[x]) {
+      if(left<0) left=x
+      right=x
+    }
+    if(left<0 || (x<w && x-right<4)) continue
+    const span=right-left+1
+    if(span>=5) feet.push({x:(left+right+1-w)/2,y:Math.max(...bottom.slice(left,right+1))-floor,span})
+    left=-1
+  }
+  const valid=feet.length>0 && feet.length<=2 && feet.every(f=>f.span<85)
+  const offset=valid?500-floor:0
+  const shadow=canvas(480,96), s=ctx(shadow)
+  s.translate(280,74)
+  if(valid) {
+    // Compress the silhouette onto the floor away from the right window.
+    s.save()
+    s.transform(1,0,.36,.084,0,0)
+    s.drawImage(mask,-w/2,-500+offset)
+    s.restore()
+    s.globalCompositeOperation='source-in'
+    const fade=s.createLinearGradient(0,0,0,-45)
+    fade.addColorStop(0,'rgba(48,32,20,.24)')
+    fade.addColorStop(1,'rgba(48,32,20,0)')
+    s.fillStyle=fade
+    s.fillRect(-280,-74,480,96)
+    // Blur once offscreen, including on Safari without Canvas filter support.
+    const cast=canvas(480,96), blur=ctx(cast)
+    blur.globalCompositeOperation='lighter'
+    for(const [axis,source,target] of [['x',shadow,blur],['y',cast,s]]) {
+      if(axis==='y') {
+        s.globalCompositeOperation='lighter'
+        s.clearRect(-280,-74,480,96)
+      }
+      for(let i=-4;i<=4;i++) {
+        target.globalAlpha=(5-Math.abs(i))/25
+        if(axis==='x') target.drawImage(source,2*i,0)
+        else target.drawImage(source,-280,-74+i)
+      }
+      target.globalAlpha=1
+    }
+    s.globalCompositeOperation='source-over'
+  }
+  function patch(x,y,rx,ry,alpha) {
+    s.save()
+    s.translate(x,y)
+    s.scale(rx,ry)
+    const shade=s.createRadialGradient(0,0,0,0,0,1)
+    shade.addColorStop(0,'rgba(48,30,16,'+alpha+')')
+    shade.addColorStop(1,'rgba(48,30,16,0)')
+    s.fillStyle=shade
+    s.fillRect(-1,-1,2,2)
+    s.restore()
+  }
+  patch(-6,-5,90,14,.12)
+  if(valid) for(const foot of feet) {
+    patch(foot.x-3,foot.y-4,foot.span,9,.29)
+    patch(foot.x,foot.y-1,foot.span*.68,3.4,.55)
+  }
+  const result={width:w,offset,shadow}
+  grounding.set(image,result)
+  return result
+}
 function figure(c,x,y,k,clothes) {
   c.save()
   c.translate(x,y)
@@ -167,30 +253,9 @@ function figure(c,x,y,k,clothes) {
   if (person) {
     const layer=fit || displayed?.image || person.layer
     if (!clothes) {
-      c.save()
-      c.translate(-72,-12)
-      c.rotate(.14)
-      c.scale(145,14)
-      const cast=c.createRadialGradient(0,0,0,0,0,1)
-      cast.addColorStop(0,'#39261839')
-      cast.addColorStop(1,'#39261800')
-      c.fillStyle=cast
-      c.fillRect(-1,-1,2,2)
-      c.restore()
-      // Broad ambient occlusion plus a denser contact patch under each sole.
-      for(const [offset,radius,depth,weight] of [[0,105,13,.14],[-29,33,6,.32],[29,33,6,.32]]) {
-        c.save()
-        c.translate(offset,-5)
-        c.scale(radius,depth)
-        const shade=c.createRadialGradient(0,0,0,0,0,1)
-        shade.addColorStop(0,'rgba(43,32,21,'+weight+')')
-        shade.addColorStop(1,'rgba(43,32,21,0)')
-        c.fillStyle=shade
-        c.fillRect(-1,-1,2,2)
-        c.restore()
-      }
-      const width=Math.min(350,500*layer.width/layer.height)
-      c.drawImage(layer,-width/2,-500,width,500)
+      const {width,offset,shadow}=groundLayer(layer)
+      c.drawImage(shadow,-280,-74)
+      c.drawImage(layer,-width/2,-500+offset,width,500)
     } else if (!enabled() && dressed) {
       c.shadowColor='#23180f38'
       c.shadowBlur=4*k
@@ -661,6 +726,7 @@ function pattern(item) {
     : 'Read the sleeve endpoints in image 2 relative to shoulder, elbow and wrist. Reproduce the same length precisely, including sleeveless designs.'
   return cut+' Image 2 controls the pattern even if other references disagree. Lock neckline depth and shape, shoulder seams, sleeve opening, hem position, fit and fabric weave, weight and finish. Only natural folds and perspective may change. Do not tuck or restyle the garment.'
 }
+const stance='Both feet firmly planted on the same level ground, natural weight bearing through heels and forefeet, relaxed toes, no tiptoeing or floating. Keep the supporting surface invisible and omit baked-in shadows.'
 const preserve='Single photorealistic full-length fashion photo, head and feet entirely visible with margins. Image 1 is the immutable adult model identity: match facial features, hair, skin tone, body proportions, hands and footwear or bare feet. Soft window light from camera right. Image 2 is the exact garment: preserve cut, seams, pattern, graphics, color, texture and length. No added accessories, captions, other people or collage.'
 function jpeg(img) {
   const k=Math.min(1,1600/Math.max(img.width,img.height))
@@ -723,10 +789,10 @@ function beginScan(record) {
   const state=scan={frame:0,last:-100,percent:0}
   feedback('✦  Generating Try-On')
   const image=displayed?.image||person.layer
-  const width=Math.min(350,500*image.width/image.height)
+  const {width,offset}=groundLayer(image)
   const mask=canvas(600,1080), m=ctx(mask)
   m.scale(2,2)
-  m.drawImage(image,150-width/2,-45,width,500)
+  m.drawImage(image,150-width/2,-45+offset,width,500)
   // Precompute a narrow rim once. Fade it before the mask boundaries.
   const rim=canvas(600,1080), edge=ctx(rim)
   edge.shadowColor='#e3f7ff'
@@ -894,7 +960,7 @@ async function renderAI(studioShot=false,force=false) {
     if(!record.image || (force && !studioShot)) {
       if(record.started && record.pending.has('fit')) beginScan(record)
       const image=await cached(record,'fit',()=>make('fitting',
-        [jpeg(model),jpeg(item.image)],preserve+' '+pattern(item)+' Replace the corresponding clothing only. Keep the exact front pose and remaining clothes from image 1. Realistic drape and occlusion. Center the model on transparent background.',parts,force && !studioShot).finally(()=>{record.started=0}))
+        [jpeg(model),jpeg(item.image)],preserve+' '+stance+' '+pattern(item)+' Replace the corresponding clothing only. Keep the exact front pose and remaining clothes from image 1. Realistic drape and occlusion. Center the model on transparent background.',parts,force && !studioShot).finally(()=>{record.started=0}))
       if(record.image!==image) record.shots.clear()
       record.image=image
       reused=image.hit
@@ -1009,7 +1075,7 @@ makeModel.onclick=async()=>{
   if(!enabled()) return $('#key').onclick()
   const active=()=>current===selection && modelDialog.open
   const height=Number(modelHeight.value), weight=Number(modelWeight.value)
-  const prompt=modelPrompt+' Target adult stature: '+height+' cm, weight: '+weight+' kg. Reflect these measurements in realistic body proportions, build and natural weight distribution. Keep identity intact. Do not print measurements.'
+  const prompt=modelPrompt+' '+stance+' Target adult stature: '+height+' cm, weight: '+weight+' kg. Reflect these measurements in realistic body proportions, build and natural weight distribution. Keep identity intact. Do not print measurements.'
   measurements.disabled=makeModel.disabled=true
   modelStatus.textContent='正在查找已生成的模特…'
   try {
