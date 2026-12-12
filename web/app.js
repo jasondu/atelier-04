@@ -717,10 +717,14 @@ function estimate() {
   const unique=new Set(list.map(i=>i.kind+':'+i.label))
   const duplicate=unique.size!==list.length
   const extra=$('#drape').checked && !$('#drape').disabled
+  const single=$('#individual').checked
+  const batches=single?count:Math.ceil(count/4)
   $('#estimate').textContent=duplicate?'同类单品请用颜色或位置区分':count?
-    '已选 '+count+' 件 · 最多生成 '+count*(extra?2:1)+' 张，缓存命中免生成。':identifying?'':'请勾选要提取的单品。'
-  generate.disabled=reading || generating || identifying || !count || duplicate
+    '已选 '+count+' 件 · '+(single?'逐件补提':count>1?'2K 合图切割':'单件提取')+'，最多生成 '+(batches+(extra?count:0))+' 张，缓存命中免生成。':identifying?'':'请勾选要提取的单品。'
+  const confirmSingle=!$('#fallback').hidden && !single
+  generate.disabled=reading || generating || identifying || !count || duplicate || confirmSingle
   generate.textContent=!active?'本地演示 · 挂入衣轨':identifying?'正在识别…':'提取 '+count+' 件并挂入衣轨 ↑'
+  if(confirmSingle) generate.textContent='请先勾选逐件补提'
   inspect.disabled=reading || identifying
   $('#addPiece').disabled=identifying || pieces.children?.length>=8
 }
@@ -745,6 +749,8 @@ function addRow(kind='top',label='') {
 function resetPieces() {
   draftVersion++
   reading=identifying=false
+  $('#fallback').hidden=true
+  $('#individual').checked=false
   photoUpload=null
   pieces.textContent=''
   $('#inspectStatus').textContent=''
@@ -752,8 +758,14 @@ function resetPieces() {
   $('#drape').disabled=!enabled() || !hanger
   estimate()
 }
-$('#addPiece').onclick=()=>{addRow();estimate()}
-pieces.oninput=$('#drape').onchange=estimate
+$('#addPiece').onclick=()=>{addRow();resetFallback()}
+function resetFallback() {
+  $('#fallback').hidden=true
+  $('#individual').checked=false
+  estimate()
+}
+pieces.oninput=resetFallback
+$('#individual').onchange=$('#drape').onchange=estimate
 inspect.onclick=identifyPhoto
 async function identifyPhoto(){
   if(identifying || !pad.sourceId || !enabled()) return
@@ -764,7 +776,7 @@ async function identifyPhoto(){
   $('#batchStatus').textContent=''
   identifying=true
   status.textContent='正在识别单品…'
-  estimate()
+  resetFallback()
   async function post(path,body) {
     const response=await fetch(base+'/api/'+path,{method:'POST',redirect:'error',
       signal:AbortSignal.timeout(35000),headers:{'Content-Type':'application/json','X-Kie-Api-Key':token},
@@ -824,6 +836,133 @@ function rememberGroup(clothes) {
   groups=[ids,...groups.filter(g=>g.join()!==ids.join())].slice(0,20)
   try { localStorage.setItem('atelier.groups',JSON.stringify(groups)) } catch {}
 }
+// Split by connected alpha, not vertical cuts: flared sleeves may share columns.
+// A missing or merged component leaves its slot empty, never shifts later IDs.
+function garmentRegions({data,width:w,height:h},count) {
+  const size=w*h, tags=new Uint8Array(size), queue=new Uint32Array(size)
+  const slots=Array(count).fill(null), ambiguous=new Set()
+  let label=0
+  for(let start=0;start<size;start++) {
+    if(tags[start] || data[start*4+3]<32) continue
+    let n=0,l=w,r=0,t=h,b=0
+    function visit(p) {
+      if(tags[p] || data[p*4+3]<32) return
+      tags[p]=255
+      queue[n++]=p
+    }
+    visit(start)
+    for(let i=0;i<n;i++) {
+      const p=queue[i],x=p%w,y=Math.floor(p/w)
+      l=Math.min(l,x);r=Math.max(r,x);t=Math.min(t,y);b=Math.max(b,y)
+      if(x) visit(p-1)
+      if(x<w-1) visit(p+1)
+      if(y) visit(p-w)
+      if(y<h-1) visit(p+w)
+    }
+    if(n<size*.002/count) continue
+    const slot=Math.floor((l+r+1)*count/(2*w))
+    if(slots[slot] || n<size*.035/count || !l || !t || r===w-1 || b===h-1 ||
+       r-l>w/count*1.38 || b-t<h*.15 || Math.abs((l+r+1)*count/(2*w)-slot-.5)>.36) {
+      for(let j=Math.floor(l*count/w);j<=Math.floor(r*count/w);j++) ambiguous.add(j)
+      continue
+    }
+    slots[slot]={l,r,t,b,label:++label}
+    for(let i=0;i<n;i++) tags[queue[i]]=label
+  }
+  for(const i of ambiguous) slots[i]=null
+  return {slots,tags}
+}
+async function splitSheet(blob,count) {
+  const url=URL.createObjectURL(blob)
+  try {
+    const img=await decode(url)
+    const {width:w,height:h}=img
+    if(!w || !h || w*h>6000000) throw Error()
+    const sheet=canvas(w,h), c=ctx(sheet)
+    c.drawImage(img,0,0)
+    const pixels=c.getImageData(0,0,w,h)
+    sheet.width=0
+    const {slots,tags}=garmentRegions(pixels,count)
+    return slots.map(box=>{
+      if(!box) return null
+      const {l,r,t,b,label}=box, width=r-l+5,height=b-t+5
+      const crop=canvas(width,height), dest=ctx(crop), part=dest.createImageData(width,height)
+      for(let y=t-1;y<=b+1;y++) for(let x=l-1;x<=r+1;x++) {
+        const p=y*w+x
+        // Preserve the translucent one-pixel fringe without importing neighbours.
+        if(tags[p]!==label && (tags[p] || !pixels.data[p*4+3] ||
+          (tags[p-1]!==label && tags[p+1]!==label && tags[p-w]!==label && tags[p+w]!==label))) continue
+        const k=((y-t+2)*width+x-l+2)*4
+        for(let ch=0;ch<4;ch++) part.data[k+ch]=pixels.data[p*4+ch]
+      }
+      dest.putImageData(part,0,0)
+      return crop
+    })
+  } finally {URL.revokeObjectURL(url)}
+}
+
+const onRail=id=>items.get(rack.querySelector('[data-cloud="'+id+'"]'))
+async function garmentCache(id,base,token) {
+  const response=await fetch(base+'/api/atelier/cache?cache='+id,{
+    headers:{'X-Kie-Api-Key':token},redirect:'error',signal:AbortSignal.timeout(25000)
+  })
+  if(response.status===204) return null
+  if(!response.ok) throw Error()
+  return response.blob()
+}
+async function savePiece(crop,ids,index,base,token) {
+  const response=await fetch(base+'/api/atelier/piece',{
+    method:'POST',redirect:'error',signal:AbortSignal.timeout(30000),
+    headers:{'Content-Type':'application/json','X-Kie-Api-Key':token},
+    body:JSON.stringify({ids,index,dataUrl:crop.toDataURL('image/png')})
+  })
+  if(!response.ok) throw Error()
+}
+function sheetPrompt(batch,spec) {
+  const order=batch.map(({kind,label},i)=>(i+1)+'. '+targets[kind]+' ('+label+')').join('; ')
+  return 'Make ONE transparent PNG catalog sprite sheet. Exactly '+batch.length+' individual garments, each centered in its own equal-width column, ONE horizontal row. Mandatory left-to-right order: '+order+'. Exclude all other items. Front-facing upright flat lay, sleeves down. Fit each complete garment independently to its column, aligned at the top, with generous fully transparent gaps on every side. Never touch, overlap or crop. Maintain original colors, wash, texture, print, cut, sleeve and hem lengths. Reconstruct hidden areas naturally. No people, accessories, hangers, text labels, shadows, lines, grid or background. Notes: '+spec
+}
+const sheetKey=async ids=>'sheet-'+await fingerprint(JSON.stringify(['sheet-v1',...ids]))
+async function sheetPieces(batch,data,spec,base,token,recover=false) {
+  const ids=batch.map(i=>i.sourceId), id=await sheetKey(ids)
+  const marker='atelier.split.'+await fingerprint(JSON.stringify([base,token]))+'.'+id
+  if(!recover) {
+    try {localStorage.setItem(marker,JSON.stringify({ids,at:Date.now()}))} catch {}
+  }
+  const blob=recover
+    ? await job('sheet',null,'',base,token,id)||await garmentCache(id,base,token)
+    : await job('sheet',[data],sheetPrompt(batch,spec),base,token,id)
+  if(!blob) return
+  let crops
+  try {crops=await splitSheet(blob,batch.length)}
+  catch {crops=Array(batch.length).fill(null)}
+  let saved=true
+  for(const [i,crop] of crops.entries()) {
+    if(!crop) {batch[i].invalid=true;continue}
+    batch[i].image=fitGarment(crop,2,2,crop.width-4,crop.height-4)
+    try { await savePiece(crop,ids,i,base,token) }
+    catch {saved=false;batch[i].unsaved=true}
+  }
+  if(saved) {try {localStorage.removeItem(marker)} catch {}}
+}
+async function recoverSheets() {
+  const prefix='atelier.split.'+await fingerprint(JSON.stringify([worker,key]))+'.'
+  for(const name of Object.keys(localStorage).filter(k=>k.startsWith(prefix))) {
+    try {
+      const {ids,at}=JSON.parse(localStorage.getItem(name))
+      if(!Array.isArray(ids)||ids.length<2||ids.length>4||!ids.every(id=>/^a719c0d[0-4][a-f0-9]{56}$/.test(id))||
+        Date.now()-at>86400000 || name!==prefix+await sheetKey(ids)) {
+        localStorage.removeItem(name)
+        continue
+      }
+      const batch=ids.map(sourceId=>({sourceId,kind:restoredKind(sourceId)}))
+      await sheetPieces(batch,null,'',worker,key,true)
+      for(const piece of batch) if(piece.image && !onRail(piece.sourceId)) restoreItem(piece.image,piece.sourceId)
+      if(batch.every(piece=>piece.image)) rememberGroup(ids.map(onRail))
+    } catch {toast('合图可稍后恢复')}
+  }
+}
+
 let retryGroup
 async function extractBatch() {
   const list=selectedPieces(), draft=pad.sourceId, data=pad.toDataURL('image/jpeg',.92)
@@ -837,43 +976,74 @@ async function extractBatch() {
   const signature=JSON.stringify([draft,spec,list.map(i=>[i.kind,i.label])])
   const ready=retryGroup?.signature===signature?retryGroup.ready.slice():[]
   retryGroup=null
-  let done=0, warnings=0
-  const failed=[]
+  const single=$('#individual').checked
+  const failed=[], missing=[]
+  let warnings=0, invalid=0, reason=''
+  function progress(text) {
+    status.textContent=$('#extractTip').textContent=generate.textContent=text
+  }
+  async function accept(entry) {
+    const {sourceId,kind,label,image}=entry
+    let item=onRail(sourceId)
+    if(!item) {
+      item={sourceId,image,kind,name:label||kinds[kind]}
+      hang(item,true)
+      if(!drag) rack.scrollLeft=0
+      if(!reduceMotion.matches) item.button.firstChild.animate([{opacity:0,rotate:'-4deg'},{opacity:1,rotate:'2deg'},{rotate:'0deg'}],550)
+    }
+    ready.push(item)
+    if(entry.unsaved) warnings++
+    if(extra && !item.hanging) {
+      try {if(!await hangingView(item,base,token)) warnings++}
+      catch {warnings++}
+    }
+  }
   try {
-    for(const {kind,label,row} of list) {
-      status.textContent=$('#extractTip').textContent='提取 '+(++done)+' / '+list.length
-      generate.textContent=status.textContent
+    progress('检查已保存单品…')
+    for(const entry of list) {
+      const {kind,label,row}=entry
       try {
         const hash=await fingerprint(JSON.stringify(['split-v1',draft,kind,label,spec]))
-        const sourceId='a719c0d'+kindCodes.indexOf(kind)+hash.slice(8)
-        const existing=rack.querySelector('[data-cloud="'+sourceId+'"]')
-        let item=existing && items.get(existing)
-        if(!item) {
+        const id='a719c0d'+kindCodes.indexOf(kind)+hash.slice(8)
+        entry.sourceId=id
+        if(!onRail(id)) {
+          const old=await garmentCache('garment-'+id,base,token)
+          if(!old) {missing.push(entry);continue}
+          entry.image=await cutout(old)
+        }
+        await accept(entry)
+      } catch {failed.push(row);reason='读取单品缓存失败'}
+    }
+    const size=single?1:4
+    for(let i=0;i<missing.length;i+=size) {
+      const batch=missing.slice(i,i+size)
+      progress('提取第 '+(1+i/size)+' / '+Math.ceil(missing.length/size)+' 批 · '+batch.length+' 件')
+      try {
+        if(batch.length>1) await sheetPieces(batch,data,spec,base,token)
+        else {
+          const entry=batch[0], {kind,label,sourceId}=entry
           const target='Isolate ONLY the '+targets[kind]+' ('+label+'). Exclude every other garment including overlapping layers. Reconstruct its hidden parts naturally.'
           const prompt=target+' Front-facing catalog flat lay. Preserve exact silhouette, seams, fabric, sleeve and hem length, print and color. Show entire piece centered, waist or collar at top. No person, accessories, props, hanger, text or shadows. Transparent background. Reference notes: '+spec
           const blob=await job('garment',[data],prompt,base,token,'garment-'+sourceId)
-          const image=await cutout(blob)
-          if(blob.unsaved) warnings++
-          item=items.get(rack.querySelector('[data-cloud="'+sourceId+'"]'))
-          if(!item) {
-            item={sourceId,image,kind,name:label||kinds[kind]}
-            hang(item,true)
-            if(!drag) rack.scrollLeft=0
-            if(!reduceMotion.matches) item.button.firstChild.animate([{opacity:0,rotate:'-4deg'},{opacity:1,rotate:'2deg'},{rotate:'0deg'}],550)
-          }
+          entry.image=await cutout(blob)
+          entry.unsaved=blob.unsaved
         }
-        ready.push(item)
-        if(extra && !item.hanging) {
-          try {if(!await hangingView(item,base,token)) warnings++}
-          catch {warnings++}
-        }
-      } catch { failed.push(row) }
+      } catch (error) {
+        reason=error.stage||'提取失败'
+      }
+      for(const entry of batch) {
+        if(entry.invalid) invalid++
+        if(!entry.image) failed.push(entry.row)
+        else await accept(entry)
+      }
     }
+    $('#fallback').hidden=!invalid
+    $('#individual').checked=false
     const failures=failed.length
     if(failures) {
       for(const {row} of list) row.children[0].checked=failed.includes(row)
       retryGroup={ready,signature:JSON.stringify([draft,spec,selectedPieces().map(i=>[i.kind,i.label])])}
-      status.textContent=ready.length+' 件就绪 · 已勾选失败的 '+failures+' 件，可单独重试。'
+      status.textContent=ready.length+' 件就绪 · 已勾选失败的 '+failures+' 件。'+(invalid?'合图未能安全分离，请确认后逐件补提。':reason+'，请重试。')
     } else {
       status.textContent=ready.length+' 件已挂入衣轨'+(warnings?' · 部分细节或缓存未保存':'')
       rememberGroup(ready)
@@ -883,7 +1053,7 @@ async function extractBatch() {
   } finally {
     form.inert=false
     savedLooks.hidden=false
-    if($('#desk').open) (savedLooks.firstChild || status).scrollIntoView({block:'nearest'})
+    if($('#desk').open) (failed.length?status:savedLooks.firstChild || status).scrollIntoView({block:'nearest'})
     generating=add.disabled=false
     $('#extractTip').textContent='点击提取衣服'
     estimate()
@@ -892,7 +1062,7 @@ async function extractBatch() {
 
 const pad = $('#pad'), pen = ctx(pad)
 function clearPad() {
-  $('#deskStatus').textContent=enabled()?'选图后自动识别，可能消耗额度。照片将通过约一小时有效的公开链接发送给 Kie。确认提取后才会逐件生成。':'本地演示 · 配置 KEY 后可自动识别和拆分单品'
+  $('#deskStatus').textContent=enabled()?'选图后自动识别，可能消耗额度。照片将通过约一小时有效的公开链接发送给 Kie。确认后才会生成。':'本地演示 · 配置 KEY 后可自动识别和拆分单品'
   pen.fillStyle='white'
   pen.fillRect(0,0,768,768)
   delete pad.sourceId
@@ -923,7 +1093,7 @@ $('#file').onchange=async e=>{
     estimate()
     pen.drawImage(img,(768-img.width*k)/2,(768-img.height*k)/2,img.width*k,img.height*k)
     if(enabled()) {
-      $("#deskStatus").textContent='照片已加载 · 确认提取后逐件生成'
+      $("#deskStatus").textContent='照片已加载 · 确认后批量提取'
       await identifyPhoto()
     }
     else $('#deskStatus').textContent='本地演示 · 仅预览，不拆分单品'
@@ -1047,13 +1217,16 @@ async function cutout(blob,fullBody=false) {
       ctx(body).drawImage(tmp,l,t,width,height,2,2,width,height)
       return body
     }
-    const out=canvas(600,600), dest=ctx(out)
-    dest.imageSmoothingQuality='high'
-    const ratio=Math.min(590/(r-l+1),578/(b-t+1))
-    const dw=(r-l+1)*ratio,dh=(b-t+1)*ratio
-    dest.drawImage(tmp,l,t,r-l+1,b-t+1,(600-dw)/2,12,dw,dh)
-    return out
+    return fitGarment(tmp,l,t,r-l+1,b-t+1)
   } finally { URL.revokeObjectURL(url) }
+}
+function fitGarment(source,x,y,width,height) {
+  const out=canvas(600,600), dest=ctx(out)
+  dest.imageSmoothingQuality='high'
+  const ratio=Math.min(590/width,578/height)
+  const dw=width*ratio,dh=height*ratio
+  dest.drawImage(source,x,y,width,height,(600-dw)/2,12,dw,dh)
+  return out
 }
 let original, person, fit, shot, version=0
 const results=new Map()
@@ -1556,7 +1729,7 @@ async function job(mode,images,prompt,base,token,cacheId,force=false,onMiss=()=>
     onMiss(!!taskId)
     if(!taskId) {
       const imageUrls=await Promise.all(images.map(async dataUrl=>{
-        if(mode==='garment' && cacheId?.startsWith('garment-a719c0d')) {
+        if(mode==='sheet' || (mode==='garment' && cacheId?.startsWith('garment-a719c0d'))) {
           return outfitURL(dataUrl,base,token,body=>api('upload',body))
         }
         return (await api('upload',{dataUrl})).url
@@ -1839,6 +2012,7 @@ Promise.all([optional('sunroom.png'),optional('muse.png'),optional('collection.p
   preview()
   if(enabled()) {
     restoreRail()
+    recoverSheets().catch(()=>toast('部分合图未恢复'))
     recoverJobs().catch(()=>toast('无法读取之前的任务'))
   }
   window.addEventListener('resize',paint)
