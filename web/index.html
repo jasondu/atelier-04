@@ -63,9 +63,11 @@ label[for]{cursor:pointer;text-decoration:underline}output{position:absolute;bot
   #frame{inset:48px 5% 155px}
 }
 </style>
-<link rel="stylesheet" href="atelier.css?v=9">
+<link rel="stylesheet" href="atelier.css?v=10">
 <main class="loading">
 <canvas class="stage" id="scene"></canvas><canvas class="stage" id="person"></canvas><canvas class="stage" id="look"></canvas>
+<canvas id="curtain" class="stage" hidden aria-hidden="true"></canvas>
+<canvas id="light" width="600" height="1080" hidden aria-hidden="true"></canvas>
 <div class="stage" style="pointer-events:none"><canvas id="capture" hidden></canvas></div>
 <header><strong>ATELIER / 04</strong><button id="options" aria-label="工作室设置" aria-expanded="false" aria-controls="menu">···</button></header>
 <div id="menu" hidden><button class="edit" id="backdrop" title="切换试衣背景">背景 · 石灰岩</button><button id="modelBtn">模特 ↗</button><button id="key">KEY ↗</button></div>
@@ -105,5 +107,5 @@ label[for]{cursor:pointer;text-decoration:underline}output{position:absolute;bot
 <textarea id="spec" maxlength="300" placeholder="服装描述，例如朱红色短款夹克"></textarea>
 <label><input style="width:auto" id="drape" type="checkbox"> AI 悬挂细节（首次额外生成 1 张）</label><br><button class="dark" id="generate">生成并挂入衣轨 ↑</button>
 </dialog>
-<script src="config.js"></script><script src="app.js?v=9"></script>
+<script src="config.js"></script><script src="app.js?v=10"></script>
 </html>

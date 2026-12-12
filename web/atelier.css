@@ -34,3 +34,8 @@ main:not(.shoot) aside button{background:#fff9edcf;border-radius:18px;min-height
 @media(max-height:540px){main{--depth:24dvh;--top:40px;--foot:4px}footer.edit{height:44px}#sketch{font-size:9px}}
 .loading:after{content:"ATELIER / 04";position:absolute;inset:0;display:grid;place-items:center;background:#e6dfd3;font:18px monospace;letter-spacing:3px;pointer-events:none}
 #sketch.busy:after{content:"";position:absolute;bottom:100%;left:50%;width:3px;height:3px;border-radius:50%;background:#fff7db;box-shadow:-11px -17px #fff,8px -8px white,15px -32px #fff9d9,-4px -47px white;animation:lift 1.1s infinite}
+#light,#curtain{position:absolute;pointer-events:none}
+#light{filter:drop-shadow(0 0 2px #e2f5ff55)}
+main.scanning footer.edit{visibility:hidden}
+main.scanning aside{bottom:var(--foot);height:52px}
+main.scanning #progress:disabled{min-height:46px;padding:0 22px;border:1px solid #fff9;border-radius:40px;background:#fffaf0a6;backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);box-shadow:0 6px 22px #3b2b1721;color:#39352e;font:14px Arial;font-variant-numeric:tabular-nums}

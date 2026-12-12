@@ -162,7 +162,7 @@ function figure(c,x,y,k,clothes) {
   c.translate(x,y)
   c.scale(k,k)
   if (person) {
-    const layer=fit || person.layer
+    const layer=fit || displayed?.image || person.layer
     if (!clothes) {
       c.save()
       c.translate(-72,-12)
@@ -188,7 +188,7 @@ function figure(c,x,y,k,clothes) {
       }
       const width=Math.min(350,500*layer.width/layer.height)
       c.drawImage(layer,-width/2,-500,width,500)
-    } else if (!fit && dressed) {
+    } else if (!enabled() && dressed) {
       c.shadowColor='#23180f38'
       c.shadowBlur=4*k
       c.shadowOffsetY=3*k
@@ -253,7 +253,7 @@ function wear(item) {
   dressed=true
   worn = item
   preview()
-  if(enabled()) renderAI()
+  if(enabled()) return renderAI()
   if(!reduceMotion.matches) $('#look').animate([{clipPath:'inset(0 0 100%)',filter:'brightness(3)'},{clipPath:'inset(0)',filter:'none'}],480)
 }
 const rack=$('#rack')
@@ -563,6 +563,7 @@ $('#apply').onclick=()=>{
     location.reload()
     return
   }
+  displayed=null
   results.clear()
   preview()
   if(enabled()) feedback('开始 AI 试穿 ↗',()=>renderAI())
@@ -659,6 +660,135 @@ function whiteMatte(img) {
   c.putImageData(pixels,0,0)
   return out
 }
+// The selected item can change while the previous photograph stays on screen.
+let displayed=null, scan=null, reveal=null
+const light=$('#light'), curtain=$('#curtain')
+function stopScan() {
+  if(scan) cancelAnimationFrame(scan.frame)
+  scan=null
+  light.hidden=true
+  main.classList.remove('scanning')
+  if(reveal) { reveal.onfinish=null; reveal.cancel() }
+  reveal=null
+  curtain.hidden=true
+}
+function showFit(image,item) {
+  const sweep=scan && !reduceMotion.matches && !shooting && !image.hit
+  stopScan()
+  if(sweep) {
+    const previous=layers[0]
+    curtain.width=previous.width
+    curtain.height=previous.height
+    ctx(curtain).drawImage(previous,0,0)
+    curtain.hidden=false
+    reveal=curtain.animate([
+      {clipPath:'polygon(0 0,100% 0,100% 100%,0 130%)',opacity:1},
+      {clipPath:'polygon(0 0,100% 0,100% 0,0 0)',opacity:0}
+    ],{duration:520,easing:'ease-out',fill:'forwards'})
+    if(reveal) reveal.onfinish=()=>{curtain.hidden=true;reveal.cancel();reveal=null}
+  }
+  displayed={image,item}
+  fit=image
+}
+function beginScan(record) {
+  if(shooting || scan) return
+  main.classList.add('scanning')
+  light.hidden=false
+  const state=scan={frame:0,last:-100,percent:0}
+  feedback('✦  Generating Try-On')
+  const image=displayed?.image||person.layer
+  const width=Math.min(350,500*image.width/image.height)
+  const mask=canvas(600,1080), m=ctx(mask)
+  m.scale(2,2)
+  m.drawImage(image,150-width/2,-45,width,500)
+  // Precompute a narrow rim once. Fade it before the mask boundaries.
+  const rim=canvas(600,1080), edge=ctx(rim)
+  edge.shadowColor='#e3f7ff'
+  edge.shadowBlur=11
+  edge.drawImage(mask,0,0)
+  edge.globalCompositeOperation='destination-out'
+  edge.drawImage(mask,0,0)
+  edge.globalCompositeOperation='destination-in'
+  const fade=edge.createLinearGradient(0,0,0,1080)
+  for(const [at,a] of [[0,0],[.15,1],[.88,1],[1,0]]) fade.addColorStop(at,'rgba(0,0,0,'+a+')')
+  edge.fillStyle=fade
+  edge.fillRect(0,0,600,1080)
+  const c=ctx(light)
+  function draw(now) {
+    if(scan!==state) return
+    state.frame=requestAnimationFrame(draw)
+    if(now-state.last<(reduceMotion.matches?500:33)) return
+    state.last=now
+    const elapsed=Math.max(0,Date.now()-record.started)/1000
+    const percent=Math.min(96,Math.floor(5+92*(1-Math.exp(-elapsed/36))))
+    if(percent!==state.percent) {
+      state.percent=percent
+      progress.textContent='✦  Generating Try-On · ≈'+percent+'%'
+    }
+    const size=300*scale
+    Object.assign(light.style,{width:size+'px',height:540*scale+'px',left:anchor.x-size/2+'px',top:anchor.y-34*scale+'px'})
+    const t=reduceMotion.matches?0:elapsed
+    // The shoulder anchor is at 34 and the soles at 455 in this layer.
+    const sweep=reduceMotion.matches ? .2 : (1-Math.cos(t*Math.PI/3.2))/2
+    const y=44+423*sweep
+    const taper=Math.max(0,(sweep-.69)/.31)
+    const radius=119-34*taper
+    const curve=u=>y+radius*((-.245+.14*taper)*u-.115*Math.sin(Math.PI*u))
+    c.save()
+    c.scale(2,2)
+    c.clearRect(0,0,300,540)
+    // An alpha-clipped mesh follows the current silhouette, including sleeves.
+    const band=c.createLinearGradient(132,y-92,168,y+92)
+    for(const [at,a] of [[0,0],[.28,.34],[.5,.74],[.72,.34],[1,0]]) band.addColorStop(at,'rgba(227,246,255,'+a+')')
+    c.strokeStyle=band
+    c.lineWidth=.55
+    c.beginPath()
+    for(let i=0;i<540;i+=3) {
+      if(i<300) { c.moveTo(i,0); c.quadraticCurveTo(i+(150-i)*.17,260,i,540) }
+      c.moveTo(0,i); c.quadraticCurveTo(150,i+10,300,i)
+    }
+    c.stroke()
+    c.globalCompositeOperation='destination-in'
+    c.drawImage(mask,0,0,300,540)
+    c.globalCompositeOperation='source-over'
+    c.save()
+    c.globalAlpha=.72
+    c.drawImage(rim,0,0,300,540)
+    c.globalAlpha=1
+    // Build every halo along the same S curve as the narrow white core.
+    const silk=c.createLinearGradient(150-radius,0,150+radius,0)
+    for(const [at,color] of [[0,'#ffffff00'],[.18,'#e8f8ff55'],[.42,'#f6fcffed'],[.62,'#fff'],[.85,'#f6fcff66'],[1,'#ffffff00']]) silk.addColorStop(at,color)
+    c.strokeStyle=silk
+    c.beginPath()
+    for(let i=0;i<=64;i++) {
+      const u=i/32-1
+      c.lineTo(150+radius*u,curve(u))
+    }
+    const breath=.86+.09*Math.cos(t*2.8)
+    for(const [width,alpha] of [[42,.04],[28,.06],[18,.09],[12,.12],[7,.18],[4,.25],[2,.36],[1.15,.96]]) {
+      c.globalAlpha=alpha*breath
+      c.lineWidth=width
+      c.stroke()
+    }
+    c.restore()
+    c.shadowBlur=5
+    c.shadowColor='#f1fbff'
+    c.fillStyle='#fff'
+    for(let i=0;i<38;i++) {
+      const u=((i*71)%218-109)/119
+      const x=150+radius*u
+      const phase=(i*.618+t*.29)%1
+      const py=curve(u)+58-116*phase
+      c.globalAlpha=.8*Math.sin(phase*Math.PI)**2
+      const r=i%7===0?2.5:1
+      c.fillRect(x-r,py-.48,r*2,.96)
+      c.fillRect(x-.48,py-r,.96,r*2)
+    }
+    c.restore()
+  }
+  draw(0)
+}
+
 function feedback(message,action=null) {
   $('aside').classList.toggle('idle',!shooting && !action && message.includes('下拉'))
   progress.hidden=!message
@@ -682,7 +812,9 @@ function updateSave() {
 }
 function preview(sceneOnly=false) {
   version++
+  stopScan()
   fit=results.get(worn)?.image
+  if(fit) displayed={image:fit,item:worn}
   shot=shooting && results.get(worn)?.shots.get(pose+'-'+room)
   feedback(shot?'AI 成片':enabled()?(fit?'AI 试穿完成':'下拉或轻点试穿'):'本地演示 · 下拉或轻点试穿')
   updateSave()
@@ -698,6 +830,7 @@ function cached(record,id,run) {
 async function renderAI(studioShot=false,force=false) {
   if(!enabled() || !person || !worn) return
   dressed=true
+  stopScan()
   const ticket=++version, item=worn, base=worker, token=key, id=pose+'-'+room
   const setting=poseText[pose]+', '+roomText[room]
   if(!results.has(item)) results.set(item,{shots:new Map(),pending:new Map()})
@@ -709,7 +842,11 @@ async function renderAI(studioShot=false,force=false) {
   async function make(mode,refs,prompt,parts,replace) {
     const cacheId=mode+'-'+await fingerprint(JSON.stringify(parts))
     const blob=await job(mode,refs,prompt,base,token,cacheId,replace,resuming=>{
-      if(ticket===version) feedback(resuming?'继续查询原任务':mode==='studio'?'棚拍生成中 · 请稍候':'试穿生成中 · 请稍候')
+      if(mode==='fitting' && results.get(item)===record) {
+        record.started=Date.now()
+        if(item===worn && model===person && !shooting) beginScan(record)
+      }
+      if(ticket===version && !scan) feedback(resuming?'继续查询原任务':mode==='studio'?'棚拍生成中 · 请稍候':'试穿生成中 · 请稍候')
     })
     const image=await photo(blob)
     image.revision=blob.revision
@@ -722,14 +859,15 @@ async function renderAI(studioShot=false,force=false) {
     const parts=[model.sourceId||'atelier-model-v1',item.sourceId||await fingerprint(jpeg(item.image))]
     if(ticket!==version) return
     if(!record.image || (force && !studioShot)) {
+      if(record.started && record.pending.has('fit')) beginScan(record)
       const image=await cached(record,'fit',()=>make('fitting',
-        [jpeg(model),jpeg(item.image)],preserve+' '+pattern(item)+' Replace the corresponding clothing only. Keep the exact front pose and remaining clothes from image 1. Realistic drape and occlusion. Center the model on transparent background.',parts,force && !studioShot))
+        [jpeg(model),jpeg(item.image)],preserve+' '+pattern(item)+' Replace the corresponding clothing only. Keep the exact front pose and remaining clothes from image 1. Realistic drape and occlusion. Center the model on transparent background.',parts,force && !studioShot).finally(()=>{record.started=0}))
       if(record.image!==image) record.shots.clear()
       record.image=image
       reused=image.hit
     } else reused=true
     if(ticket!==version) return
-    fit=record.image
+    showFit(record.image,item)
     unsaved=fit.unsaved
     paint()
     if(studioShot) {
@@ -750,6 +888,7 @@ async function renderAI(studioShot=false,force=false) {
     feedback(unsaved?'仅本页可用 · 云端保存失败':reused?'已复用 · 未消耗额度':studioShot?'AI 棚拍完成 · 已保存':'AI 试穿完成 · 已保存')
   } catch (error) {
     if(ticket!==version) return
+    stopScan()
     feedback((error.stage || '图片处理失败')+' · 重试',()=>renderAI(studioShot,force))
     toast('保留预览，可稍后重试')
   } finally {
@@ -762,6 +901,7 @@ async function renderAI(studioShot=false,force=false) {
 function switchPerson(img) {
   person=img
   person.layer=img===original?original.layer:whiteMatte(img)
+  displayed=null
   results.clear()
   $('#identity').textContent=img===original?'默认 · AI 写实模特':'已选择真人照片 · 本次会话'
   $('#modelDialog').close()
@@ -1027,7 +1167,7 @@ function exportPoster() {
   c.save()
   c.translate(1022,248)
   c.rotate(Math.PI/2)
-  const title=dressed||fit?worn.name:'BASE / 00'
+  const title=displayed?.item.name||(!enabled() && dressed?worn.name:'BASE / 00')
   c.fillText('LOOK 04    /    '+poses[pose].toUpperCase()+'    /    '+title,0,0,1380)
   c.restore()
   c.fillRect(60,1710,960,3)
