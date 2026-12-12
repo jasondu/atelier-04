@@ -18,10 +18,9 @@ main{position:relative;height:100dvh;overflow:hidden}
 #rail{position:absolute;top:calc(74px + env(safe-area-inset-top));width:100%;transition:transform .65s cubic-bezier(.6,0,.2,1);height:155px}
 #rail:before{content:"";position:absolute;top:9px;width:100%;height:7px;background:linear-gradient(#555,#fff 38%,#aaa 65%,#555);box-shadow:0 4px 6px #0002}
 #rack{touch-action:none;overscroll-behavior:contain;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;display:flex;overflow-x:auto;scrollbar-width:none;height:100%;padding:0 5vw;gap:6px}
-.item,#add{flex:none;position:relative;width:clamp(82px,14vh,130px);height:100%;padding:0;touch-action:none;transform-origin:50% 9%;user-select:none}
+.item{flex:none;position:relative;width:clamp(82px,14vh,130px);height:100%;padding:0;touch-action:none;transform-origin:50% 9%;user-select:none}
 .item{cursor:grab}.item:active{cursor:grabbing}.item:disabled{pointer-events:none}.item canvas{display:block;width:100%;height:100%;pointer-events:none;transform-origin:50% 8%;filter:drop-shadow(1px 3px 2px #37271920)}
 .item[aria-pressed=true]:after{content:"";position:absolute;bottom:0;left:42%;width:16%;height:2px;background:#983e25}
-#add{width:45px;font:26px Arial;height:44px;background:#f8f7f1;border-radius:50%;margin-top:1px}
 .pending{animation:pulse .7s infinite alternate}
 @keyframes pulse{to{opacity:.35}}
 #ghost{z-index:10;position:fixed;pointer-events:none;transform-origin:50% 5%;filter:drop-shadow(0 12px 10px #0003)}
@@ -63,7 +62,7 @@ label[for]{cursor:pointer;text-decoration:underline}output{position:absolute;bot
   #frame{inset:48px 5% 155px}
 }
 </style>
-<link rel="stylesheet" href="atelier.css?v=10">
+<link rel="stylesheet" href="atelier.css?v=11">
 <main class="loading">
 <canvas class="stage" id="scene"></canvas><canvas class="stage" id="person"></canvas><canvas class="stage" id="look"></canvas>
 <canvas id="curtain" class="stage" hidden aria-hidden="true"></canvas>
@@ -71,14 +70,19 @@ label[for]{cursor:pointer;text-decoration:underline}output{position:absolute;bot
 <div class="stage" style="pointer-events:none"><canvas id="capture" hidden></canvas></div>
 <header><strong>ATELIER / 04</strong><button id="options" aria-label="工作室设置" aria-expanded="false" aria-controls="menu">···</button></header>
 <div id="menu" hidden><button class="edit" id="backdrop" title="切换试衣背景">背景 · 石灰岩</button><button id="modelBtn">模特 ↗</button><button id="key">KEY ↗</button></div>
-<div id="rail"><div id="rack"><button id="add" aria-label="新增手稿">+</button></div></div>
+<div id="rail">
+  <button id="add" aria-haspopup="dialog" aria-controls="desk" aria-label="点击空衣架提取衣服">
+    <canvas id="emptyHook" width="360" height="270" aria-hidden="true"></canvas>
+    <span id="extractTip" aria-live="polite">点击提取衣服</span>
+  </button>
+  <div id="rack"></div>
+</div>
 <aside><span class="edit">01 / FITTING</span><span class="studio">02 / STUDIO</span>
 <button id="progress" aria-live="polite" disabled>下拉或轻点试穿</button>
 <button id="redo" hidden>重新生成 ↻</button></aside>
 <div id="frame" class="studio">STUDIO · 50MM F/2.0</div>
 <section class="studio"><div id="poses"></div><div id="scenes"></div></section>
 <div id="dots" class="edit" aria-hidden="true"></div>
-<button class="edit" id="sketch" aria-label="新建手稿或上传参考图"><canvas id="study" width="240" height="300"></canvas><span>CREATE FROM<br>SKETCH</span></button>
 <footer class="edit">
 <button id="shoot" aria-label="进入棚拍"><svg viewBox="0 0 24 24"><path d="M2 7H7L9 4H15L17 7H22V20H2Z"/><circle cx="12" cy="13" r="4"/></svg></button>
 <button id="quickSave" aria-label="保存当前试衣海报"><svg viewBox="0 0 24 24"><path d="M3 3H17L21 7V21H3ZM7 3V10H16V3M7 21V14H17V21M13 5V8"/></svg></button>
@@ -101,11 +105,12 @@ label[for]{cursor:pointer;text-decoration:underline}output{position:absolute;bot
 <button class="dark" id="apply">保存设置</button>
 </dialog>
 <dialog id="desk">
-<button class="close">✕</button><h2>01 / SKETCH</h2>
+<button class="close">✕</button><h2>01 / 提取衣服</h2>
+<label for="file">选择照片或参考图 ↑</label><p>可上传服装照片，也可以直接在下方画手稿。</p>
 <canvas id="pad" width="768" height="768"></canvas>
-<label for="file">上传参考图</label><input hidden id="file" type="file" accept="image/png,image/jpeg,image/webp"><button id="clear">清空</button>
+<input hidden id="file" type="file" accept="image/png,image/jpeg,image/webp"><button id="clear">清空</button>
 <textarea id="spec" maxlength="300" placeholder="服装描述，例如朱红色短款夹克"></textarea>
-<label><input style="width:auto" id="drape" type="checkbox"> AI 悬挂细节（首次额外生成 1 张）</label><br><button class="dark" id="generate">生成并挂入衣轨 ↑</button>
+<label><input style="width:auto" id="drape" type="checkbox"> AI 悬挂细节（首次额外生成 1 张）</label><br><button class="dark" id="generate">提取并挂入衣轨 ↑</button>
 </dialog>
-<script src="config.js"></script><script src="app.js?v=10"></script>
+<script src="config.js"></script><script src="app.js?v=11"></script>
 </html>

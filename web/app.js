@@ -472,7 +472,7 @@ function hang(item, first=false) {
   }
   refresh()
   if (first) {
-    $('#add').after(b)
+    rack.prepend(b)
     if(!drag && item.pending) rack.scrollLeft=0
     else if(!drag) rack.scrollLeft+=b.offsetWidth
   } else $('#rack').append(b)
@@ -526,7 +526,8 @@ $('#file').onchange=async e=>{
   finally { URL.revokeObjectURL(url) }
 }
 document.querySelectorAll('.close').forEach(b=>b.onclick=()=>b.parentNode.close())
-$('#sketch').onclick=$('#add').onclick=()=>{
+$('#add').onclick=()=>{
+  cancelRail()
   if(!worn) return toast('正在准备工作室')
   $('#drape').disabled=!enabled()||!hanger
   $('#desk').showModal()
@@ -1066,8 +1067,8 @@ $('#generate').onclick=async()=>{
   const base=worker,token=key
   generating=true
   $('#generate').disabled=true
-  $('#sketch').classList.add('busy')
-  if(hasArt) study(pad)
+  $('#add').disabled=true
+  $('#extractTip').textContent='提取中…'
   const name=$('#spec').value.trim()||'Custom study'
   const item={name,image:sample('#b95331',hasArt?pad:null),pending:true}
   const data=pad.toDataURL('image/jpeg',.92)
@@ -1098,7 +1099,8 @@ $('#generate').onclick=async()=>{
     refresh()
     generating=false
     $('#generate').disabled=false
-    $('#sketch').classList.remove('busy')
+    $('#add').disabled=false
+    $('#extractTip').textContent='点击提取衣服'
     if(!reduceMotion.matches) item.button.firstChild.animate([{opacity:.45,rotate:'-4deg'},{opacity:1,rotate:'2deg'},{rotate:'0deg'}],550)
   }
 }
@@ -1185,16 +1187,32 @@ function exportPoster() {
     setTimeout(()=>URL.revokeObjectURL(a.href),30000)
   },'image/png')
 }
-function study(reference) {
-  const c=ctx($('#study'))
-  c.clearRect(0,0,240,300)
-  if(reference) { c.drawImage(reference,0,30,240,240); return }
-  c.strokeStyle='#473c33'
-  c.lineWidth=2.6
-  c.stroke(new Path2D('M94 20H146L166 45L210 62L231 263L196 268L169 136L176 235H65L71 136L44 268L9 263L30 62L74 45Z M94 20L140 135V235 M146 20L112 68 M74 45L59 74L82 77L67 95L140 155 M166 45L181 74L158 77L173 95L135 120 M12 239L48 244 M192 244L228 239 M72 192L92 168 M168 192L148 168 M91 28H148'))
-  for(const x of [107,151]) for(const y of [156,186,216]) {
-    c.beginPath(); c.arc(x,y,4,0,Math.PI*2); c.stroke()
+// The empty hanger stays on the rail when the garment strip scrolls.
+function drawEmptyHook() {
+  const node=$('#emptyHook'), c=ctx(node)
+  c.clearRect(0,0,360,270)
+  c.save()
+  c.scale(1.5,1.5)
+  const y=14*240/(node.clientWidth||96)-17
+  c.imageSmoothingQuality='high'
+  c.shadowColor='#352a2155'
+  c.shadowBlur=2
+  c.shadowOffsetX=-1
+  if(hanger) {
+    c.save()
+    c.beginPath()
+    c.rect(118,0,122,180)
+    c.rect(0,0,118,y+7)
+    c.clip()
+    c.drawImage(hanger,0,0,1296,256,12,y,216,91-y)
+    c.restore()
+    c.drawImage(hanger,0,256,1296,400,12,90,216,70)
+  } else {
+    c.lineWidth=3
+    c.strokeStyle='#544c43'
+    c.stroke(new Path2D('M105 36C105 9 151 14 129 46L120 57V91L14 151H226L120 91'))
   }
+  c.restore()
 }
 const collection=[
   ['Sand trench',68,56,404,416,222,178,.8],
@@ -1211,7 +1229,6 @@ Promise.all([optional('sunroom.png'),optional('muse.png'),optional('collection.p
   original=person=muse||await optional('model.png')
   if(person) { person.layer=muse||whiteMatte(person); if(muse) person.sourceId='atelier-muse-v2' }
   models.splice(0,3,...images)
-  study()
   collection.forEach(([name,x,y,w,h,span,fitWidth,weight],i)=>{
     const image=sheet?canvas(w,h):sample(['#c6ad94','#eee9dc','#59543a','#baa78e','#393837','#b57f76'][i])
     if(sheet) ctx(image).drawImage(sheet,x,y,w,h,0,0,w,h)
@@ -1220,6 +1237,7 @@ Promise.all([optional('sunroom.png'),optional('muse.png'),optional('collection.p
     hang(item)
   })
   function align() {
+    drawEmptyHook()
     for(const b of rack.querySelectorAll('.item')) items.get(b).refresh()
     const b=worn.button
     rack.scrollLeft=b.offsetLeft+(b.offsetWidth-rack.clientWidth)/2
