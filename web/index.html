@@ -53,7 +53,7 @@ label[for]{cursor:pointer;text-decoration:underline}output{position:absolute;bot
   #rail{top:44px;height:80px}.item{width:60px}
 }
 </style>
-<link rel="stylesheet" href="atelier.css?v=14">
+<link rel="stylesheet" href="atelier.css?v=15">
 <main class="loading">
 <canvas class="stage" id="scene"></canvas><canvas class="stage" id="person"></canvas><canvas class="stage" id="look"></canvas>
 <canvas id="curtain" class="stage" hidden aria-hidden="true"></canvas>
@@ -87,11 +87,17 @@ label[for]{cursor:pointer;text-decoration:underline}output{position:absolute;bot
 <dialog id="modelDialog">
 <button class="close">✕</button><h2>MODEL / 模特</h2>
 <p id="identity">默认 · AI 写实模特</p>
-<p>上传一张获授权的单人成人照，自拍、半身或全身都可以。建议五官清晰，背景不限。未拍到的身形由 AI 估算。</p>
+<p>上传一张获授权的单人成人照，自拍、半身或全身都可以。建议五官清晰，背景不限。</p>
 <label class="dark" for="portrait">选择人物照</label><input hidden id="portrait" type="file" accept="image/*">
 <section id="portraitPanel" hidden>
 <img id="portraitPreview" alt="所选人物照">
-<p>确认生成后，参考照会通过约一小时有效的公开链接发送给 Kie。首次生成消耗额度，同一照片命中缓存时免费复用。</p>
+<fieldset id="measurements">
+<label>身高 <strong id="heightReadout">170 cm</strong>
+<input type="range" id="modelHeight" min="130" max="220" step="1" value="170" aria-label="身高（厘米）"></label>
+<label>体重 <strong id="weightReadout">60 kg</strong>
+<input type="range" id="modelWeight" min="30" max="200" step="1" value="60" aria-label="体重（公斤）"></label>
+</fieldset>
+<p>身高、体重用于估算身形。确认生成后，数值和照片会发送给 Kie，照片链接公开约一小时。同图同参数命中缓存免费，调整后重新生成会消耗额度。</p>
 <button class="dark" id="makeModel">生成全身模特</button>
 <button id="localModel">本地演示 · 直接使用全身照</button>
 </section>
@@ -113,5 +119,5 @@ label[for]{cursor:pointer;text-decoration:underline}output{position:absolute;bot
 <textarea id="spec" maxlength="300" placeholder="服装描述，例如朱红色短款夹克"></textarea>
 <label><input style="width:auto" id="drape" type="checkbox"> AI 悬挂细节（首次额外生成 1 张）</label><br><button class="dark" id="generate">提取并挂入衣轨 ↑</button>
 </dialog>
-<script src="config.js"></script><script src="app.js?v=14"></script>
+<script src="config.js"></script><script src="app.js?v=15"></script>
 </html>

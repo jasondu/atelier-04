@@ -82,3 +82,6 @@ footer.edit{transition:opacity .22s,translate .35s,visibility .35s}
 #makeModel:disabled{opacity:.55;cursor:progress}
 #modelStatus{color:#595448}
 #modelDialog label[for=portrait]{display:block;text-align:center;text-decoration:none}
+#measurements{border:0;margin:16px 0 0;padding:0;display:grid;gap:6px}
+#measurements strong{float:right;font:500 14px ui-monospace,monospace}
+#measurements input{display:block;height:36px;padding:0;margin:0;background:transparent;accent-color:#37352e;touch-action:pan-y;cursor:pointer}

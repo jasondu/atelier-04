@@ -955,8 +955,14 @@ $('#classic').onclick=async()=>{
   switchPerson(classic)
   $('#identity').textContent='经典模特 · 可复用旧版试穿'
 }
-const modelPrompt=`Use this single adult portrait as identity reference. Create one photorealistic full-length fitting model, preserving exact facial features, age, skin tone, hair and visible body proportions. Infer missing anatomy naturally. Ignore source background, pose, selfie distortion, phone and outfit. Dress in a plain fitted taupe crew-neck T-shirt and straight light beige jeans. Neutral expression facing camera, upright relaxed symmetric stance, arms slightly away from torso, fingers visible, bare feet flat slightly apart. Entire crown to soles visible with small margins, centered, level 70mm camera, diffuse daylight from right. Transparent alpha PNG, no props, floor, shadows or text. If transparency unavailable use pure white.`
+const modelPrompt=`Use this single adult portrait as identity reference. Create one photorealistic full-length fitting model, preserving exact facial features, age, skin tone, hair and distinctive physical features. Infer missing anatomy naturally. Ignore source background, pose, selfie distortion, phone and outfit. Dress in a plain fitted taupe crew-neck T-shirt and straight light beige jeans. Neutral expression facing camera, upright relaxed symmetric stance, arms slightly away from torso, fingers visible, bare feet flat slightly apart. Entire crown to soles visible with small margins, centered, level 70mm camera, diffuse daylight from right. Transparent alpha PNG, no props, floor, shadows or text. If transparency unavailable use pure white.`
 const modelDialog=$('#modelDialog'), modelStatus=$('#modelStatus'), makeModel=$('#makeModel')
+const measurements=$('#measurements'), modelHeight=$('#modelHeight'), modelWeight=$('#modelWeight')
+function showMeasurements() {
+  $('#heightReadout').textContent=modelHeight.value+' cm'
+  $('#weightReadout').textContent=modelWeight.value+' kg'
+}
+modelHeight.oninput=modelWeight.oninput=showMeasurements
 let selection
 function clearPortrait() {
   selection=null
@@ -976,6 +982,8 @@ $('#portrait').onchange=async e=>{
     const data=jpeg(await photo(file))
     if(selection!==current) return
     current.data=data
+    measurements.disabled=false
+    showMeasurements()
     $('#portraitPreview').src=data
     $('#portraitPanel').hidden=false
     makeModel.disabled=false
@@ -1000,13 +1008,15 @@ makeModel.onclick=async()=>{
   if(!current?.data || makeModel.disabled) return
   if(!enabled()) return $('#key').onclick()
   const active=()=>current===selection && modelDialog.open
-  makeModel.disabled=true
+  const height=Number(modelHeight.value), weight=Number(modelWeight.value)
+  const prompt=modelPrompt+' Target adult stature: '+height+' cm, weight: '+weight+' kg. Reflect these measurements in realistic body proportions, build and natural weight distribution. Keep identity intact. Do not print measurements.'
+  measurements.disabled=makeModel.disabled=true
   modelStatus.textContent='正在查找已生成的模特…'
   try {
-    const id='model-'+await fingerprint('portrait-v1:'+current.data)
+    const id='model-'+await fingerprint('portrait-v2:'+height+':'+weight+':'+current.data)
     if(!active()) return
-    const blob=await job('model',[current.data],modelPrompt,worker,key,id,false,resuming=>{
-      if(active()) modelStatus.textContent=resuming?'正在恢复生成任务…':'正在生成全身模特… 可稍后重选同一张照片查看'
+    const blob=await job('model',[current.data],prompt,worker,key,id,false,resuming=>{
+      if(active()) modelStatus.textContent=resuming?'正在恢复生成任务…':'正在生成全身模特… 可稍后用同一照片和参数查看'
     })
     if(!active()) return
     const body=await cutout(blob,true)
@@ -1018,7 +1028,7 @@ makeModel.onclick=async()=>{
   } catch(error) {
     if(active()) modelStatus.textContent=error.stage?error.stage+'，请稍后重试':'无法处理生成结果，请换一张清晰单人照'
   } finally {
-    if(current===selection) makeModel.disabled=false
+    if(current===selection) measurements.disabled=makeModel.disabled=false
   }
 }
 const requests=new Map()
