@@ -140,6 +140,7 @@ function hang(item, first=false) {
     c.lineWidth=4
     c.stroke(new Path2D('M107 25 C107 0 147 7 128 32 L120 42 V52 L39 87 H201 L120 52'))
     c.drawImage(item.image,0,69,240,240)
+    if(item.sourceId) b.dataset.cloud=item.sourceId
     b.disabled = !!item.pending
     b.classList.toggle('pending',b.disabled)
     if (b.disabled) {
@@ -209,12 +210,14 @@ let drawing=false, hasArt=false
 function clearPad() {
   pen.fillStyle='white'
   pen.fillRect(0,0,768,768)
+  delete pad.sourceId
   hasArt=false
   $('#file').value=''
 }
 clearPad()
 $('#clear').onclick=clearPad
 pad.onpointerdown=e=>{
+  delete pad.sourceId
   drawing=true
   pad.setPointerCapture(e.pointerId)
   pen.lineWidth=6
@@ -235,8 +238,10 @@ $('#file').onchange=async e=>{
   const url=URL.createObjectURL(file)
   try {
     const img=await decode(url)
+    const sourceId=await fingerprint(await file.arrayBuffer())
     const k=768/Math.max(img.width,img.height)
     clearPad()
+    pad.sourceId=sourceId
     pen.drawImage(img,(768-img.width*k)/2,(768-img.height*k)/2,img.width*k,img.height*k)
     hasArt=true
   } catch { toast('无法读取图片，请换一张') }
@@ -259,11 +264,16 @@ $('#apply').onclick=()=>{
     $('#endpoint').reportValidity()
     return
   }
+  const changed=key!==$('#secret').value.trim() || worker!==address
   worker=address
   key=$('#secret').value.trim()
   localStorage.setItem('atelier.key',key)
   localStorage.setItem('atelier.worker',worker)
   settings.close()
+  if(changed) {
+    location.reload()
+    return
+  }
   results.clear()
   preview()
   if(enabled()) feedback('开始 AI 试穿 ↗',()=>renderAI())
@@ -331,7 +341,17 @@ function feedback(message,action=null) {
   progress.disabled=!action
   progress.onclick=action
 }
+async function fingerprint(input) {
+  const bytes=typeof input==='string'?new TextEncoder().encode(input):input
+  const hash=await crypto.subtle.digest('SHA-256',bytes)
+  return Array.from(new Uint8Array(hash),n=>n.toString(16).padStart(2,'0')).join('')
+}
+const redo=$('#redo')
+redo.onclick=()=>{
+  if(confirm('重新生成将消耗 Kie 额度，成功后替换当前成片。继续吗？')) renderAI(shooting,true)
+}
 function updateSave() {
+  redo.hidden=!(enabled() && (shooting?shot:fit))
   save.disabled=false
   save.textContent=enabled() && !shot?'AI 棚拍 ↗':'导出 PNG ↓'
 }
@@ -350,38 +370,60 @@ function cached(record,id,run) {
   }
   return record.pending.get(id)
 }
-async function renderAI(studioShot=false) {
+async function renderAI(studioShot=false,force=false) {
   if(!enabled() || !person || !worn) return
   const ticket=++version, item=worn, base=worker, token=key, id=pose+'-'+room
   const setting=poseText[pose]+', '+roomText[room]
   if(!results.has(item)) results.set(item,{shots:new Map(),pending:new Map()})
   const record=results.get(item)
   save.disabled=true
+  redo.hidden=true
+  const model=person
+  let reused=false, unsaved=false
+  async function make(mode,refs,prompt,parts,replace) {
+    const cacheId=mode+'-'+await fingerprint(JSON.stringify(parts))
+    const blob=await job(mode,refs,prompt,base,token,cacheId,replace,()=>{
+      if(ticket===version) feedback(mode==='studio'?'棚拍生成中 · 请稍候':'试穿生成中 · 请稍候')
+    })
+    const image=await photo(blob)
+    image.revision=blob.revision
+    image.unsaved=blob.unsaved
+    image.hit=blob.hit
+    return image
+  }
   try {
-    if(!record.image) {
-      feedback('试穿生成中 · 请稍候')
-      record.image=await cached(record,'fit',async()=>photo(await job('fitting',
-        [jpeg(person),jpeg(item.image)],preserve+' Replace the corresponding clothing only. Keep the exact front pose and remaining clothes from image 1. Realistic drape and occlusion. Center the model on transparent background.',base,token)))
-    }
+    feedback('正在检查已保存成片')
+    const parts=[model.sourceId||'atelier-model-v1',item.sourceId||await fingerprint(jpeg(item.image))]
+    if(!record.image || (force && !studioShot)) {
+      const image=await cached(record,'fit',()=>make('fitting',
+        [jpeg(model),jpeg(item.image)],preserve+' Replace the corresponding clothing only. Keep the exact front pose and remaining clothes from image 1. Realistic drape and occlusion. Center the model on transparent background.',parts,force && !studioShot))
+      if(record.image!==image) record.shots.clear()
+      record.image=image
+      reused=image.hit
+    } else reused=true
     if(ticket!==version) return
     fit=record.image
+    unsaved=fit.unsaved
     paint()
     if(studioShot) {
-      feedback('棚拍生成中 · 请稍候')
-      if(!record.shots.has(id)) {
-        const image=await cached(record,id,async()=>photo(await job('studio',
-          [jpeg(person),jpeg(item.image),jpeg(record.image)],preserve+' Image 3 is the approved dressed model. Retain the entire outfit and identity from it. Change only pose, setting and lighting: '+setting+'. 50mm lens, natural contact shadow, premium studio lighting.',base,token)))
+      if(force || !record.shots.has(id)) {
+        const reference=record.image
+        const image=await cached(record,id+reference.revision,()=>make('studio',
+          [jpeg(model),jpeg(item.image),jpeg(reference)],preserve+' Image 3 is the approved dressed model. Retain the entire outfit and identity from it. Change only pose, setting and lighting: '+setting+'. 50mm lens, natural contact shadow, premium studio lighting.',[...parts,id,reference.revision],force))
+        if(reference!==record.image) return
         record.shots.set(id,image)
-      }
+        reused=image.hit
+      } else reused=true
       if(ticket!==version) return
       shot=record.shots.get(id)
+      unsaved ||= shot.unsaved
       main.animate([{opacity:.1},{opacity:1}],250)
       paint()
     }
-    feedback(studioShot?'AI 棚拍完成':'AI 试穿完成')
+    feedback(unsaved?'仅本页可用 · 云端保存失败':reused?'已复用 · 未消耗额度':studioShot?'AI 棚拍完成 · 已保存':'AI 试穿完成 · 已保存')
   } catch (error) {
     if(ticket!==version) return
-    feedback((error.stage || '图片处理失败')+' · 重试',()=>renderAI(studioShot))
+    feedback((error.stage || '图片处理失败')+' · 重试',()=>renderAI(studioShot,force))
     toast('保留预览，可稍后重试')
   } finally {
     if(ticket===version) {
@@ -407,14 +449,16 @@ $('#portrait').onchange=async e=>{
   e.target.value=''
   try {
     const image=await photo(file)
-    switchPerson(await decode(jpeg(image)))
+    const portrait=await decode(jpeg(image))
+    portrait.sourceId=await fingerprint(await file.arrayBuffer())
+    switchPerson(portrait)
   } catch {$('#identity').textContent='无法读取照片，请选择 JPEG 或 PNG'}
 }
-async function job(mode,images,prompt,base,token) {
+async function job(mode,images,prompt,base,token,cacheId,force=false,onMiss=()=>{}) {
   const fail=stage=>{throw Object.assign(Error(),{stage})}
   const detail=message=>typeof message==='string' && /^Kie [0-9 ]{0,7}[一-龥]+$/.test(message)?message:''
   async function api(path,body) {
-    const stage=path==='upload'?'上传':path==='atelier/create'?'创建':'查询'
+    const stage=path.startsWith('atelier/cache')?'读取缓存':path==='upload'?'上传':path==='atelier/create'?'创建':'查询'
     const response=await fetch(base+'/api/'+path,{
       method:body?'POST':'GET',redirect:'error',signal:AbortSignal.timeout(35000),
       headers:{'Content-Type':'application/json','X-Kie-Api-Key':token},
@@ -424,14 +468,30 @@ async function job(mode,images,prompt,base,token) {
       const data=await response.json().catch(()=>({}))
       fail(stage+' '+(detail(data.error)||'HTTP '+response.status))
     }
-    return response.headers.get('content-type')?.startsWith('image/') ? response.blob() : response.json()
+    if(response.status===204) return null
+    if(response.headers.get('content-type')?.startsWith('image/')) {
+      const blob=await response.blob()
+      blob.revision=response.headers.get('X-Atelier-Version')
+      blob.unsaved=response.headers.get('X-Atelier-Storage')==='failed'||!blob.revision
+      return blob
+    }
+    return response.json()
   }
+  if(cacheId && !force) {
+    const saved=await api('atelier/cache?cache='+cacheId)
+    if(saved instanceof Blob) {
+      saved.hit=true
+      return saved
+    }
+    if(saved!==null) fail('读取缓存失败')
+  }
+  onMiss()
   const imageUrls=await Promise.all(images.map(async dataUrl=>(await api('upload',{dataUrl})).url))
   const {taskId}=await api('atelier/create',{mode,imageUrls,prompt})
   if(!taskId) throw Error()
   for(let i=0;i<90;i++) {
     await wait(2000)
-    const result=await api('atelier/status?taskId='+encodeURIComponent(taskId))
+    const result=await api('atelier/status?taskId='+encodeURIComponent(taskId)+(cacheId?'&cache='+cacheId:''))
     if(result instanceof Blob) return result
     if(result.state==='fail') fail(detail(result.error)||'生成失败')
   }
@@ -441,19 +501,21 @@ $('#generate').onclick=async()=>{
   const name=$('#spec').value.trim()||'Custom study'
   const item={name,image:sample('#b95331',hasArt?pad:null),pending:true}
   const data=pad.toDataURL('image/jpeg',.92)
+  const draft=pad.sourceId || pad.toDataURL('image/png')
   $('#desk').close()
   const refresh=hang(item,true)
   try {
     if (key && worker) {
-      toast('生成中 · 可继续试穿其他服装')
+      item.sourceId=await fingerprint(JSON.stringify([draft,name]))
+      toast('正在查找或生成服装')
       item.image=await cutout(await job('garment',[data],
-        `Design a garment from this reference: ${name}. Front view, symmetrical flat lay, collar centered at top, sleeves pointing down, fill square. Only garment on solid chroma green #00ff00, no shadows, person, hanger or text.`,worker,key))
+        `Design a garment from this reference: ${name}. Front view, symmetrical flat lay, collar centered at top, sleeves pointing down, fill square. Only garment on solid chroma green #00ff00, no shadows, person, hanger or text.`,worker,key,'garment-'+item.sourceId))
       toast('新衣已入轨')
     } else {
       await wait(500)
       toast('本地演示 · 已挂入衣轨')
     }
-  } catch { toast('生成失败 · 已保留本地试穿稿') }
+  } catch { delete item.sourceId; toast('生成失败 · 已保留本地试穿稿') }
   finally { item.pending=false; refresh() }
 }
 function controls(id,labels,change) {
@@ -537,10 +599,41 @@ Promise.all([...rooms,...models,decode('model.png').catch(()=>null)]).then(image
   const colors=['#ad442a','#eee9dc','#33373b','#596956','#b59977','#53667a','#763e49']
   const names=['Terra','Chalk','Ink','Olive','Sand','Slate','Wine']
   colors.forEach((color,i)=>{
-    const item={name:names[i]+' / '+String(i+1).padStart(2,'0'),image:sample(color)}
+    const item={sourceId:'atelier-top-v1-'+color,name:names[i]+' / '+String(i+1).padStart(2,'0'),image:sample(color)}
     if(!i) worn=item
     hang(item)
   })
   preview()
+  if(enabled()) restoreRail()
   window.addEventListener('resize',paint)
 }).catch(()=>toast('画面加载失败，请刷新'))
+
+// Only completed garments are listed. Never submit generation during restoration.
+async function restoreRail(cursor='') {
+  const rack=$('#rack')
+  const read=async path=>{
+    const response=await fetch(worker+'/api/atelier/'+path,{
+      headers:{'X-Kie-Api-Key':key},redirect:'error',signal:AbortSignal.timeout(20000)
+    })
+    if(response.status!==200) throw Error()
+    return response
+  }
+  try {
+    const page=await (await read('wardrobe?cursor='+encodeURIComponent(cursor))).json()
+    for(const id of page.ids) {
+      if(!/^[a-f0-9]{64}$/.test(id)) continue
+      const existing=()=>Array.from(rack.children).some(el=>el.dataset.cloud===id)
+      if(existing()) continue
+      try {
+        const image=await cutout(await (await read('cache?cache=garment-'+id)).blob())
+        if(!existing()) hang({image,sourceId:id,name:'Studio / '+id.slice(0,6)},true)
+      } catch { toast('部分云端衣物加载失败') }
+    }
+    if(page.cursor) {
+      const more=document.createElement('button')
+      more.textContent='更多衣物'
+      more.onclick=()=>{more.remove();restoreRail(page.cursor)}
+      rack.append(more)
+    }
+  } catch {toast('云端衣轨暂时不可用')}
+}
