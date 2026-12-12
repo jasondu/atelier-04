@@ -113,3 +113,9 @@ main.scanning #progress:disabled{font:500 14px system-ui;font-variant-numeric:ta
 #inspectStatus,#estimate{line-height:1.55;color:#60594f;margin:5px 0}
 #generate{width:100%;margin-top:10px}
 #generate:disabled{opacity:.45}
+
+#kindImage{display:block;width:min(40vw,22dvh,160px);margin:auto}
+#kindDialog p{color:#595448;line-height:1.6}
+#kindChoices{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#kindChoices button{border:1px solid #30291f26;border-radius:12px;min-height:46px;background:#ffffff62;font-weight:500}
+#kindChoices button:active{background:#30291f;color:#fff}

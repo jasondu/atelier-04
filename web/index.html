@@ -45,7 +45,7 @@ label[for]{cursor:pointer;text-decoration:underline}
   #rail{top:44px;height:80px}.item{width:60px}
 }
 </style>
-<link rel="stylesheet" href="atelier.css?v=19">
+<link rel="stylesheet" href="atelier.css?v=20">
 <main class="loading">
 <canvas class="stage" id="scene"></canvas><canvas class="stage" id="person"></canvas><canvas class="stage" id="look"></canvas>
 <canvas id="curtain" class="stage" hidden aria-hidden="true"></canvas>
@@ -76,6 +76,16 @@ label[for]{cursor:pointer;text-decoration:underline}
 </footer>
 
 </main>
+<dialog id="kindDialog" aria-labelledby="kindTitle">
+<button class="close" aria-label="取消分类">✕</button><h2 id="kindTitle">这件衣服穿在哪一层？</h2>
+<canvas id="kindImage" width="240" height="240"></canvas>
+<p>这件衣服还没有分类。选择后继续试穿，本机将记住选择。整套会替换当前全部搭配。</p>
+<div id="kindChoices">
+<button data-kind="top">上衣 / 内搭</button><button data-kind="outer">外套</button>
+<button data-kind="pants">裤子</button><button data-kind="skirt">半裙</button>
+<button data-kind="dress">连衣裙</button><button data-kind="set">整套</button>
+</div>
+</dialog>
 <dialog id="modelDialog">
 <button class="close">✕</button><h2>MODEL / 模特</h2>
 <p id="identity">默认 · AI 写实模特</p>
@@ -122,5 +132,5 @@ label[for]{cursor:pointer;text-decoration:underline}
 <textarea id="spec" maxlength="300" placeholder="服装描述，例如朱红色短款夹克"></textarea>
 <label><input style="width:auto" id="drape" type="checkbox"> AI 悬挂细节（首次额外生成 1 张）</label><br><button class="dark" id="generate">提取并挂入衣轨 ↑</button>
 </dialog>
-<script src="config.js"></script><script src="app.js?v=19"></script>
+<script src="config.js"></script><script src="app.js?v=20"></script>
 </html>

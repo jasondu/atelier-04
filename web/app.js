@@ -330,11 +330,42 @@ function combine(previous,next) {
   if(!layers.length) return next
   layers.push(next)
   layers.sort((a,b)=>order.indexOf(a.kind)-order.indexOf(b.kind))
-  const sourceId='mix-v1:'+JSON.stringify(layers.map(i=>[i.kind,i.sourceId||i.name]))
+  const sourceId='mix-v2:'+JSON.stringify(layers.map(i=>[i.kind,i.sourceId||i.name]))
   if(!combinations.has(sourceId)) combinations.set(sourceId,{
     kind:'mix',layers,sourceId,name:layers.map(i=>i.name).join(' / ')
   })
   return combinations.get(sourceId)
+}
+function layersOf(item) {
+  return item.layers||[item]
+}
+// Incremental edits are valid only when the previous image actually shows
+// every retained piece. Never use a pending selection as an image reference.
+function fittingInput(model,item,previous) {
+  const before=previous && layersOf(previous.item)
+  const after=layersOf(item)
+  const changes=before?after.filter(piece=>!before.includes(piece)):after
+  const retained=after.filter(piece=>before?.includes(piece))
+  const edit=changes[0]
+  if(!item.layers || !retained.length || changes.length!==1 ||
+     before.some(old=>!retained.includes(old) && old.kind!==edit.kind && !(lower(old)&&lower(edit)))) {
+    return {
+      refs:[jpeg(model),...clothingRefs(item,model)],
+      prompt:preserve+' '+stance+' '+pattern(item)+' Replace only the referenced clothing. Keep the exact front pose and remaining clothes from image 1. Realistic drape and occlusion. Center the model on transparent background.'
+    }
+  }
+  const change=lower(edit)
+    ? 'Edit only the lower garment from waistband to hem. Preserve ALL upper garments including their hems, sleeves and layering.'
+    : edit.kind==='outer'
+      ? 'Change only the outer layer. Leave it naturally open to reveal the unchanged inner garment. Keep the lower garment intact.'
+      : edit.kind==='dress'
+        ? 'Change the dress only. Keep the existing outerwear intact.'
+        : 'Change only the inner top. Preserve the entire lower garment and any outerwear, including the waistband, hems and layering.'
+  const locks=retained.map((piece,i)=>'Image '+(i+3)+' = unchanged '+targets[piece.kind]).join('. ')
+  return {
+    refs:[jpeg(previous.image),jpeg(edit.image),...retained.map(piece=>jpeg(piece.image))],
+    prompt:'Edit the approved dressed person in image 1, not a new look. Image 2 is the only NEW garment: '+targets[edit.kind]+'. '+change+' '+locks+'. These references are for preservation only. Keep each of them on the person, same color, pattern, cut and texture. Never revert to default clothes. Lock face, hair, body proportions, hands, pose, framing and lighting from image 1. Match image 2 exactly including sleeve length and seams. Adjust folds only at garment boundaries. '+stance+' Full body, transparent background, no floor, props or text.'
+  }
 }
 function clothingRefs(item,model) {
   return (item.layers||[item]).map(piece=>jpeg(piece.image||model))
@@ -350,7 +381,9 @@ $('#clearLook').onclick=()=>{
   paint()
 }
 function wear(item) {
-  worn=combine(dressed?worn:null,item)
+  if(!item.kind && item.button && enabled()) return askKind(item)
+  const previous=enabled()?displayed?.item:worn
+  worn=combine(dressed?previous:null,item)
   const active=worn.layers||[worn]
   document.querySelectorAll('.item').forEach(el=>el.setAttribute('aria-pressed',String(active.includes(items.get(el)))))
   dressed=true
@@ -604,8 +637,41 @@ const kinds={top:'上衣',outer:'外套',pants:'裤子',skirt:'半裙',dress:'�
 const targets={top:'inner top or shirt',outer:'outer layer or jacket',pants:'trousers or shorts',skirt:'skirt',dress:'one-piece dress or jumpsuit',set:'complete coordinated outfit'}
 const kindCodes=['top','outer','pants','skirt','dress','set']
 // Versioned prefix survives wardrobe pagination and recovery without a separate KV write.
+function localKind(id) {
+  if(!id) return
+  try {
+    const kind=localStorage.getItem('atelier.kind.'+id)
+    if(kindCodes.includes(kind)) return kind
+  } catch {}
+}
+let unclassified
+const kindDialog=$('#kindDialog')
+function askKind(item) {
+  unclassified=item
+  const thumb=$('#kindImage')
+  const c=ctx(thumb)
+  c.clearRect(0,0,240,240)
+  c.drawImage(item.image,0,0,240,240)
+  kindDialog.showModal()
+}
+$('#kindChoices').onclick=e=>{
+  const kind=e.target.closest('button')?.dataset.kind
+  if(!unclassified || !kindCodes.includes(kind)) return
+  const item=unclassified
+  item.kind=kind
+  item.name=kinds[kind]
+  item.button.setAttribute('aria-label',item.name)
+  item.refresh()
+  if(item.sourceId) {
+    try {localStorage.setItem('atelier.kind.'+item.sourceId,kind)}
+    catch {toast('分类仅本次有效')}
+  }
+  kindDialog.close()
+  return wear(item)
+}
+kindDialog.onclose=()=>{unclassified=null}
 function restoredKind(id) {
-  return id.startsWith('a719c0d')?kindCodes[Number(id[7])]:undefined
+  return id.startsWith('a719c0d')?kindCodes[Number(id[7])]:localKind(id)
 }
 const pieces=$('#pieces'), inspect=$('#inspect'), generate=$('#generate')
 let whole=false, draftVersion=0, identifying=false, reading=false, photoUpload
@@ -1181,7 +1247,7 @@ async function renderAI(studioShot=false,force=false) {
   const record=results.get(item)
   save.disabled=true
   redo.hidden=studioRedo.hidden=true
-  const model=person
+  const model=person, previous=displayed
   if(studioShot) save.textContent='正在准备写真…'
   let reused=false, unsaved=false
   async function make(mode,refs,prompt,parts,replace) {
@@ -1189,7 +1255,7 @@ async function renderAI(studioShot=false,force=false) {
     const blob=await job(mode,refs,prompt,base,token,cacheId,replace,resuming=>{
       if(mode==='fitting' && results.get(item)===record) {
         record.started=Date.now()
-        if(item===worn && model===person && !shooting) beginScan(record)
+        if(dressed && item===worn && model===person && !shooting) beginScan(record)
       }
       if(ticket===version && !scan) {
         const status=resuming?'正在恢复任务…':mode==='studio'?'写真生成中…':'试穿生成中…'
@@ -1211,8 +1277,10 @@ async function renderAI(studioShot=false,force=false) {
     if(item===baseLook) record.image=model
     if(!record.image || (force && !studioShot)) {
       if(record.started && record.pending.has('fit')) beginScan(record)
-      const image=await cached(record,'fit',()=>make('fitting',
-        [jpeg(model),...clothingRefs(item,model)],preserve+' '+stance+' '+pattern(item)+' Replace only the referenced clothing. Keep the exact front pose and remaining clothes from image 1. Realistic drape and occlusion. Center the model on transparent background.',parts,force && !studioShot).finally(()=>{record.started=0}))
+      const image=await cached(record,'fit',()=>{
+        const {refs,prompt}=fittingInput(model,item,previous)
+        return make('fitting',refs,prompt,parts,force && !studioShot).finally(()=>{record.started=0})
+      })
       if(record.image!==image) record.shots.clear()
       record.image=image
       reused=image.hit
@@ -1505,6 +1573,7 @@ $('#generate').onclick=async()=>{
   try {
     if (key && worker) {
       item.sourceId=await fingerprint(JSON.stringify([draft,name]))
+      item.kind=localKind(item.sourceId)
       toast('正在查找或生成服装')
       item.image=await cutout(await job('garment',[data],
         `Design a garment from this reference: ${name}. Front view, symmetrical flat lay, collar centered at top, sleeves pointing down, fill square. Preserve sleeve length, neck opening, silhouette, hem, texture and trim from reference. Only the garment, transparent alpha background, no shadows, person, hanger or text.`,worker,key,'garment-'+item.sourceId))
