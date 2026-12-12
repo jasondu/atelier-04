@@ -40,7 +40,7 @@ const models = poses.map((_,i) => svg(240,510,`
 <path fill="#141414" d="M${[59,38,24][i]} 480h43v16h-61q0-8 18-16M${[139,109,149][i]} 480h42q20 9 20 16h-62Z"/>
 <path stroke="#494645" stroke-width="2" d="M86 205h68"/>
 </g>`))
-const shape = new Path2D('M84 4 Q100 35 116 4 L158 18 L197 109 L166 124 L144 82 L151 186 Q100 193 49 186 L56 82 L34 124 L3 109 L42 18Z')
+const shape = new Path2D('M84 4 Q100 35 116 4 L158 18 L195 64 L161 82 L146 58 L151 186 Q100 193 49 186 L54 58 L39 82 L5 64 L42 18Z')
 function sample(color, art) {
   const image = canvas(600,600), c = ctx(image)
   c.scale(3,3)
@@ -70,13 +70,26 @@ function figure(c,x,y,k,clothes) {
   if (person) {
     const layer=fit || person.layer
     if (!clothes) {
-      c.fillStyle='#231f1a24'
-      c.beginPath()
-      c.ellipse(0,-4,77,7,0,0,Math.PI*2)
-      c.fill()
+      // Broad ambient occlusion plus a denser contact patch under each sole.
+      for(const [offset,radius,depth,weight] of [[0,105,13,.14],[-29,33,6,.32],[29,33,6,.32]]) {
+        c.save()
+        c.translate(offset,-5)
+        c.scale(radius,depth)
+        const shade=c.createRadialGradient(0,0,0,0,0,1)
+        shade.addColorStop(0,'rgba(43,32,21,'+weight+')')
+        shade.addColorStop(1,'rgba(43,32,21,0)')
+        c.fillStyle=shade
+        c.fillRect(-1,-1,2,2)
+        c.restore()
+      }
       const width=Math.min(350,500*layer.width/layer.height)
       c.drawImage(layer,-width/2,-500,width,500)
-    } else if (!fit) c.drawImage(worn.image,-76,-420,152,123)
+    } else if (!fit) {
+      c.shadowColor='#23180f38'
+      c.shadowBlur=4*k
+      c.shadowOffsetY=3*k
+      c.drawImage(worn.image,-76,-420,152,152)
+    }
   } else if (!clothes) c.drawImage(models[pose],-120,-500)
   else {
     c.translate([0,10,-6][pose],-421)
@@ -87,15 +100,18 @@ function figure(c,x,y,k,clothes) {
 }
 function paint() {
   const w = main.clientWidth, h = main.clientHeight
-  const floor = h - (shooting ? 161 : 102)
-  scale = Math.min((floor - (shooting ? (90+h*.128) : h<=720 ? 185 : 238))/510,w/260)
+  const floor = $('aside').offsetTop-14
+  scale = Math.min((floor - (shooting ? (90+h*.128) : rack.parentElement.offsetTop+rack.offsetHeight+12))/510,w/260)
   scale = Math.max(.25,scale)
   anchor = {x:w/2,y:floor-421*scale}
   layers.forEach((layer,i)=>{
     const d = Math.min(devicePixelRatio,2)
-    layer.width = w*d
-    layer.height = h*d
+    if(layer.width!==Math.round(w*d)) layer.width=Math.round(w*d)
+    if(layer.height!==Math.round(h*d)) layer.height=Math.round(h*d)
     const c = ctx(layer)
+    c.resetTransform()
+    c.clearRect(0,0,layer.width,layer.height)
+    c.save()
     c.scale(d,d)
     if (shot) {
       if(!i) {
@@ -104,6 +120,7 @@ function paint() {
         const width=height*shot.width/shot.height
         c.drawImage(shot,(w-width)/2,floor-height,width,height)
       }
+      c.restore()
       return
     }
     if (!i) background(c,w,h)
@@ -116,6 +133,7 @@ function paint() {
       c.lineWidth = 3
       c.stroke(shape)
     }
+    c.restore()
   })
 }
 function wear(item) {
@@ -123,8 +141,122 @@ function wear(item) {
   worn = item
   preview()
   if(enabled()) renderAI()
-  $('#look').animate([{clipPath:'inset(0 0 100%)',filter:'brightness(3)'},{clipPath:'inset(0)',filter:'none'}],480)
+  if(!reduceMotion.matches) $('#look').animate([{clipPath:'inset(0 0 100%)',filter:'brightness(3)'},{clipPath:'inset(0)',filter:'none'}],480)
 }
+const rack=$('#rack')
+const items=new WeakMap()
+const reduceMotion=matchMedia('(prefers-reduced-motion: reduce)')
+const clamp=(v,max)=>Math.max(-max,Math.min(max,v))
+let drag=null, glide=0, lastScroll=0, frame=0, previous=0
+const swing={angle:0,speed:0}
+function spring(body,target,dt) {
+  body.speed+=((target-body.angle)*150-15*body.speed)*dt
+  body.angle=clamp(body.angle+body.speed*dt,7)
+  if(!target && Math.abs(body.angle)+Math.abs(body.speed)<.05) body.angle=body.speed=0
+}
+function wakeRail() {
+  if(!frame) frame=requestAnimationFrame(tickRail)
+}
+function tickRail(now) {
+  frame=0
+  const dt=Math.min(.032,Math.max(.001,(now-previous)/1000))
+  previous=now
+  if(glide) {
+    const old=rack.scrollLeft
+    rack.scrollLeft+=glide*dt
+    glide*=Math.exp(-6*dt)
+    if(Math.abs(glide)<18 || old===rack.scrollLeft || reduceMotion.matches) glide=0
+  }
+  const delta=rack.scrollLeft-lastScroll
+  lastScroll=rack.scrollLeft
+  spring(swing,reduceMotion.matches?0:clamp(delta/dt*.004,5),dt)
+  for(const node of rack.querySelectorAll('.item canvas')) {
+    node.style.transform=swing.angle?'rotate('+swing.angle+'deg)':''
+  }
+  if(drag?.ghost) {
+    const d=drag
+    spring(d,magnetic||reduceMotion.matches?0:clamp(-d.v*.005,6),dt)
+    d.v*=Math.exp(-9*dt)
+    const size=d.width+(185*scale-d.width)*Math.min(1,Math.max(0,d.dy/110))
+    const x=magnetic?anchor.x:d.left+d.dx
+    const y=magnetic?anchor.y:d.top+d.dy
+    d.ghost.style.transform='translate3d('+(x-d.width/2)+'px,'+y+'px,0) rotate('+d.angle+'deg) scale('+size/d.width+')'
+  }
+  if(glide || swing.angle || swing.speed || drag?.ghost) wakeRail()
+}
+rack.addEventListener('scroll',wakeRail,{passive:true})
+rack.onpointerdown=e=>{
+  if(!e.isPrimary || e.button || shooting || drag || !worn) return
+  const b=e.target.closest('.item')
+  if(!b && e.target.closest('button')) return
+  const rect=b?.getBoundingClientRect()
+  drag={id:e.pointerId,b,x:e.clientX,y:e.clientY,scroll:rack.scrollLeft,
+    time:e.timeStamp,v:0,dx:0,dy:0,angle:0,speed:0,stop:Math.abs(glide)>80,
+    left:rect && rect.left+rect.width/2,top:rect && rect.top+rect.height*.216,width:rect?.width}
+  glide=0
+  rack.setPointerCapture(e.pointerId)
+}
+rack.onpointermove=e=>{
+  const d=drag
+  if(!d || d.id!==e.pointerId) return
+  const dx=e.clientX-d.x, dy=e.clientY-d.y
+  if(!d.mode) {
+    if(Math.hypot(dx,dy)<7) return
+    d.mode=d.b && dy>Math.abs(dx)*.85?'pull':'scroll'
+  }
+  const elapsed=Math.max(5,e.timeStamp-d.time)
+  d.v=clamp(d.v*.45+(dx-d.dx)*550/elapsed,2200)
+  Object.assign(d,{dx,dy,time:e.timeStamp})
+  if(d.mode==='scroll') {
+    rack.scrollLeft=d.scroll-dx
+  } else {
+    if(!d.ghost) {
+      d.ghost=canvas(600,600)
+      ctx(d.ghost).drawImage(items.get(d.b).image,0,0,600,600)
+      d.ghost.id='ghost'
+      Object.assign(d.ghost.style,{width:d.width+'px',left:'0',top:'0',transform:'translateY(-200%)'})
+      document.body.append(d.ghost)
+      d.b.style.opacity='.2'
+    }
+    const near=dy>=16 && (e.clientY>=anchor.y+30*scale ||
+      (Math.abs(e.clientX-anchor.x)<130*scale && e.clientY>=anchor.y-42*scale))
+    if(near!==magnetic) {magnetic=near; paint()}
+  }
+  wakeRail()
+}
+function endRail(e) {
+  const d=drag
+  if(!d || (e && e.pointerId!==d.id)) return
+  const released=e?.type==='pointerup'
+  if(released && (d.dx!==e.clientX-d.x || d.dy!==e.clientY-d.y)) rack.onpointermove(e)
+  const apply=released && d.b && ((!d.mode && !d.stop) || magnetic)
+  if(released && d.mode==='scroll' && e.timeStamp-d.time<90 && !reduceMotion.matches) glide=-d.v
+  drag=null
+  magnetic=false
+  if(d.ghost) {
+    if(!reduceMotion.matches && !apply && released && d.ghost.style.transform!=="translateY(-200%)") {
+      const back='translate3d('+(d.left-d.width/2)+'px,'+d.top+'px,0)'
+      d.ghost.animate([{transform:d.ghost.style.transform},{transform:back}],{duration:200,easing:'ease-out'}).finished.then(()=>d.ghost.remove())
+      d.b.animate([{opacity:.2},{opacity:1}],200)
+    } else d.ghost.remove()
+    d.b.style.opacity=''
+    if(!reduceMotion.matches && d.b.firstChild) {
+      const angle=clamp(d.v*.003,4)||2
+      d.b.firstChild.animate([angle,-angle*.48,angle*.2,0].map(a=>({rotate:a+'deg'})),460)
+    }
+    if(!apply) paint()
+  }
+  if(apply) wear(items.get(d.b))
+  wakeRail()
+}
+rack.onpointerup=rack.onpointercancel=rack.onlostpointercapture=endRail
+function cancelRail() {
+  glide=0
+  endRail()
+}
+window.addEventListener('blur',cancelRail)
+window.addEventListener('resize',cancelRail)
+
 function hang(item, first=false) {
   const b = document.createElement('button')
   item.button=b
@@ -151,57 +283,10 @@ function hang(item, first=false) {
   refresh()
   if (first) {
     $('#add').after(b)
-    $('#rack').scrollLeft=0
+    if(!drag) rack.scrollLeft=0
   } else $('#rack').append(b)
-  const rack = $('#rack')
-  let drag
-  b.onpointerdown = e=>{
-    if (!e.isPrimary || e.button || shooting || drag) return
-    drag={id:e.pointerId,x:e.clientX,y:e.clientY,scroll:rack.scrollLeft}
-    b.setPointerCapture(e.pointerId)
-  }
-  function move(e) {
-    if (!drag || drag.id!==e.pointerId) return
-    const dx=e.clientX-drag.x, dy=e.clientY-drag.y
-    if (!drag.mode) {
-      if (Math.hypot(dx,dy)<7) return
-      drag.mode=dy>0 && (Math.abs(dx)<=dy*1.6 || rack.scrollWidth<=rack.clientWidth) ? 'pull':'scroll'
-    }
-    if (drag.mode==='scroll') {
-      rack.scrollLeft=drag.scroll-dx
-      return
-    }
-    if (!drag.ghost) {
-      const ghost=drag.ghost=canvas(600,600)
-      ctx(ghost).drawImage(item.image,0,0,600,600)
-      ghost.id='ghost'
-      document.body.append(ghost)
-      b.style.opacity='.25'
-    }
-    const near=dy>=16 && (e.clientY>=anchor.y+30*scale ||
-      (Math.abs(e.clientX-anchor.x)<130*scale && e.clientY>=anchor.y-42*scale))
-    if (near!==magnetic) { magnetic=near; paint() }
-    const progress=Math.max(0,Math.min(1,dy/110))
-    const width=b.clientWidth+(185*scale-b.clientWidth)*progress
-    Object.assign(drag.ghost.style,{width:width+'px',left:(near?anchor.x:e.clientX)+'px',
-      top:(near?anchor.y:e.clientY-width*.4)+'px'})
-  }
-  b.onpointermove=move
-  b.onpointerup = b.onpointercancel = b.onlostpointercapture = e=>{
-    if (!drag || drag.id!==e.pointerId) return
-    const release=e.type==='pointerup'
-    if (release) move(e)
-    const snap=release && (!drag.mode || magnetic)
-    const pulled=drag.mode==='pull'
-    drag.ghost?.remove()
-    drag=null
-    magnetic=false
-    b.style.opacity=''
-    if (pulled) b.animate([{transform:'rotate(9deg)'},{transform:'rotate(-5deg)'},{transform:'rotate(2deg)'},{transform:'none'}],550)
-    if (snap) wear(item)
-    else if (pulled) paint()
-  }
-  b.onclick=e=>{if (!e.detail) wear(item)}
+  items.set(b,item)
+  b.onclick=e=>{if (!e.detail && !shooting) wear(item)}
   return refresh
 }
 
@@ -281,26 +366,55 @@ $('#apply').onclick=()=>{
 }
 $('#endpoint').oninput=e=>e.target.setCustomValidity('')
 
-// Remove the requested chroma background and crop to the visible shoulders.
+// Normalize transparent assets and legacy green-screen results at the collar.
 async function cutout(blob) {
   const url=URL.createObjectURL(blob)
   try {
     const img=await decode(url)
-    const tmp=canvas(960,960), c=ctx(tmp)
-    c.drawImage(img,0,0,960,960)
-    const pixels=c.getImageData(0,0,960,960), p=pixels.data
-    let l=960,t=960,r=0,b=0
+    const k=Math.min(1,1200/Math.max(img.width,img.height))
+    const tmp=canvas(Math.round(img.width*k),Math.round(img.height*k)), c=ctx(tmp)
+    const {width:w,height:h}=tmp
+    c.drawImage(img,0,0,w,h)
+    const pixels=c.getImageData(0,0,w,h), p=pixels.data
+    // Keep native alpha (including green fabric). Key only edge-connected
+    // chroma pixels in older, fully opaque green-screen assets.
+    if([3,4*w-1,p.length-4*w+3,p.length-1].every(i=>p[i]>250)) {
+      const stack=new Uint32Array(w*h), seen=new Uint8Array(w*h)
+      let n=0
+      function push(j) {
+        if(seen[j]) return
+        seen[j]=1
+        const i=j*4
+        const excess=p[i+1]-Math.max(p[i],p[i+2])
+        if(excess<24 || p[i+1]<110) return
+        const alpha=1-Math.min(1,(excess-24)/130)
+        p[i+3]*=alpha
+        p[i+1]=Math.min(p[i+1],Math.max(p[i],p[i+2])+8)
+        if(alpha<.8) stack[n++]=j
+      }
+      for(let x=0;x<w;x++){push(x);push((h-1)*w+x)}
+      for(let y=0;y<h;y++){push(y*w);push(y*w+w-1)}
+      while(n) {
+        const j=stack[--n]
+        if(j%w) push(j-1)
+        if(j%w<w-1) push(j+1)
+        if(j>=w) push(j-w)
+        if(j<w*(h-1)) push(j+w)
+      }
+    }
+    let l=w,t=h,r=0,b=0
     for(let i=0;i<p.length;i+=4) {
-      const excess=p[i+1]-Math.max(p[i],p[i+2])
-      if(excess>35) p[i+3]*=Math.max(0,1-(excess-35)/75)
-      if(p[i+3]<96) continue
-      const x=i/4%960,y=Math.floor(i/3840)
+      if(p[i+3]<70) continue
+      const x=i/4%w,y=Math.floor(i/(4*w))
       l=Math.min(l,x); r=Math.max(r,x); t=Math.min(t,y); b=Math.max(b,y)
     }
     if(r<=l || b<=t) throw Error()
     c.putImageData(pixels,0,0)
-    const out=canvas(600,600)
-    ctx(out).drawImage(tmp,l,t,r-l+1,b-t+1,0,12,600,558)
+    const out=canvas(600,600), dest=ctx(out)
+    dest.imageSmoothingQuality='high'
+    const ratio=Math.min(590/(r-l+1),578/(b-t+1))
+    const dw=(r-l+1)*ratio,dh=(b-t+1)*ratio
+    dest.drawImage(tmp,l,t,r-l+1,b-t+1,(600-dw)/2,12,dw,dh)
     return out
   } finally { URL.revokeObjectURL(url) }
 }
@@ -310,6 +424,12 @@ const progress=$('#progress'), save=$('#save')
 const enabled=()=>!!(key && worker)
 const poseText=['facing camera standing straight','body turned 45 degrees, face toward camera','walking forward mid-stride, relaxed arms']
 const roomText=['sunlit limestone studio with diagonal shadows','minimal modern art gallery with a rust-red abstract painting','backstage studio with dark curtains and practical lights']
+function pattern(item) {
+  const cut=item.sourceId?.startsWith('atelier-top-')
+    ? 'This is a SHORT SLEEVE T-shirt. Cuffs end at mid upper arm above both elbows. Both elbows and forearms must remain bare. No three-quarter or long sleeves, no rolled cuffs.'
+    : 'Read the sleeve endpoints in image 2 relative to shoulder, elbow and wrist. Reproduce the same length precisely, including sleeveless designs.'
+  return cut+' Image 2 controls the pattern even if other references disagree. Lock neckline depth and shape, shoulder seams, sleeve opening, hem position, fit and fabric weave, weight and finish. Only natural folds and perspective may change. Do not tuck or restyle the garment.'
+}
 const preserve='Single photorealistic full-length fashion photo, head and shoes entirely visible with margins. Image 1 is the immutable adult model identity: match facial features, hair, skin tone, body proportions, hands and shoes. Image 2 is the exact garment: preserve cut, seams, pattern, graphics, color, texture and length. No added accessories, captions, other people or collage.'
 function jpeg(img) {
   const k=Math.min(1,1600/Math.max(img.width,img.height))
@@ -359,7 +479,7 @@ function preview() {
   version++
   fit=results.get(worn)?.image
   shot=shooting && results.get(worn)?.shots.get(pose+'-'+room)
-  feedback(shot?'AI 成片':enabled()?(fit?'AI 试穿完成':'本地预览'):'本地演示 · KEY 开启 AI')
+  feedback(shot?'AI 成片':enabled()?(fit?'AI 试穿完成':'下拉或轻点试穿'):'本地演示 · 下拉或轻点试穿')
   updateSave()
   paint()
 }
@@ -382,8 +502,8 @@ async function renderAI(studioShot=false,force=false) {
   let reused=false, unsaved=false
   async function make(mode,refs,prompt,parts,replace) {
     const cacheId=mode+'-'+await fingerprint(JSON.stringify(parts))
-    const blob=await job(mode,refs,prompt,base,token,cacheId,replace,()=>{
-      if(ticket===version) feedback(mode==='studio'?'棚拍生成中 · 请稍候':'试穿生成中 · 请稍候')
+    const blob=await job(mode,refs,prompt,base,token,cacheId,replace,resuming=>{
+      if(ticket===version) feedback(resuming?'继续查询原任务':mode==='studio'?'棚拍生成中 · 请稍候':'试穿生成中 · 请稍候')
     })
     const image=await photo(blob)
     image.revision=blob.revision
@@ -394,9 +514,10 @@ async function renderAI(studioShot=false,force=false) {
   try {
     feedback('正在检查已保存成片')
     const parts=[model.sourceId||'atelier-model-v1',item.sourceId||await fingerprint(jpeg(item.image))]
+    if(ticket!==version) return
     if(!record.image || (force && !studioShot)) {
       const image=await cached(record,'fit',()=>make('fitting',
-        [jpeg(model),jpeg(item.image)],preserve+' Replace the corresponding clothing only. Keep the exact front pose and remaining clothes from image 1. Realistic drape and occlusion. Center the model on transparent background.',parts,force && !studioShot))
+        [jpeg(model),jpeg(item.image)],preserve+' '+pattern(item)+' Replace the corresponding clothing only. Keep the exact front pose and remaining clothes from image 1. Realistic drape and occlusion. Center the model on transparent background.',parts,force && !studioShot))
       if(record.image!==image) record.shots.clear()
       record.image=image
       reused=image.hit
@@ -409,7 +530,7 @@ async function renderAI(studioShot=false,force=false) {
       if(force || !record.shots.has(id)) {
         const reference=record.image
         const image=await cached(record,id+reference.revision,()=>make('studio',
-          [jpeg(model),jpeg(item.image),jpeg(reference)],preserve+' Image 3 is the approved dressed model. Retain the entire outfit and identity from it. Change only pose, setting and lighting: '+setting+'. 50mm lens, natural contact shadow, premium studio lighting.',[...parts,id,reference.revision],force))
+          [jpeg(model),jpeg(item.image),jpeg(reference)],preserve+' '+pattern(item)+' Image 3 is the approved dressed model. Retain the entire outfit and identity from it. Change only pose, setting and lighting: '+setting+'. 50mm lens, natural contact shadow, premium studio lighting.',[...parts,id,reference.revision],force))
         if(reference!==record.image) return
         record.shots.set(id,image)
         reused=image.hit
@@ -454,6 +575,35 @@ $('#portrait').onchange=async e=>{
     switchPerson(portrait)
   } catch {$('#identity').textContent='无法读取照片，请选择 JPEG 或 PNG'}
 }
+const requests=new Map()
+async function receiptPrefix(base,token) {
+  return 'atelier.pending.'+await fingerprint(JSON.stringify([base,token]))+'.'
+}
+// Recovery must only poll, never upload or create, even if a lock holder
+// completed and removed its receipt while this tab was waiting.
+async function recoverJobs() {
+  const prefix=await receiptPrefix(worker,key)
+  let recovered=0
+  for(const name of Object.keys(localStorage)) {
+    if(!name.startsWith(prefix)) continue
+    const id=name.slice(prefix.length)
+    if(!/^(garment|studio|fitting)-[a-f0-9]{64}$/.test(id)) continue
+    try {
+      const result=await job(id.split('-')[0],null,'',worker,key,id)
+      if(result && !result.unsaved) {
+        recovered++
+        if(id.startsWith('garment-')) {
+          const sourceId=id.slice(8)
+          if(!rack.querySelector('[data-cloud="'+sourceId+'"]')) {
+            const image=await cutout(result)
+            if(!rack.querySelector('[data-cloud="'+sourceId+'"]')) hang({image,sourceId,name:'Studio / '+sourceId.slice(0,6)},true)
+          }
+        }
+      }
+    } catch { toast('未完成任务可稍后继续查询') }
+  }
+  if(recovered) toast('已恢复 '+recovered+' 张成片，可重新选择查看')
+}
 async function job(mode,images,prompt,base,token,cacheId,force=false,onMiss=()=>{}) {
   const fail=stage=>{throw Object.assign(Error(),{stage})}
   const detail=message=>typeof message==='string' && /^Kie [0-9 ]{0,7}[一-龥]+$/.test(message)?message:''
@@ -477,25 +627,61 @@ async function job(mode,images,prompt,base,token,cacheId,force=false,onMiss=()=>
     }
     return response.json()
   }
-  if(cacheId && !force) {
-    const saved=await api('atelier/cache?cache='+cacheId)
-    if(saved instanceof Blob) {
-      saved.hit=true
-      return saved
+  const slot=(await receiptPrefix(base,token))+cacheId
+  async function execute() {
+    let previous
+    try { previous=JSON.parse(localStorage.getItem(slot)||'null') } catch {}
+    const fresh=previous && Date.now()-previous.at<86400000
+    let taskId=fresh && /^[\w-]{1,160}$/.test(previous.taskId||'') && previous.taskId
+    if(!images && !taskId) {
+      try {localStorage.removeItem(slot)} catch {}
+      return null
     }
-    if(saved!==null) fail('读取缓存失败')
+    if(!taskId && cacheId && !force) {
+      const saved=await api('atelier/cache?cache='+cacheId)
+      if(saved instanceof Blob) {
+        saved.hit=true
+        return saved
+      }
+      if(saved!==null) fail('读取缓存失败')
+    }
+    onMiss(!!taskId)
+    if(!taskId) {
+      const imageUrls=await Promise.all(images.map(async dataUrl=>(await api('upload',{dataUrl})).url))
+      const created=await api('atelier/create',{mode,imageUrls,prompt,cacheId})
+      taskId=created.taskId
+      if(!taskId) fail('未收到任务编号')
+      if(cacheId) {
+        try { localStorage.setItem(slot,JSON.stringify({taskId,at:Date.now()})) }
+        catch { toast('本机无法保存任务，请保持页面打开') }
+      }
+    }
+    for(let i=0;i<90;i++) {
+      await wait(2000)
+      const result=await api('atelier/status?taskId='+encodeURIComponent(taskId)+(cacheId?'&cache='+cacheId:''))
+      if(result instanceof Blob || result.state==='fail') {
+        if(cacheId && !result.unsaved) {
+          try {localStorage.removeItem(slot)} catch {}
+        }
+        if(result instanceof Blob) return result
+        fail(detail(result.error)||'生成失败')
+      }
+    }
+    fail('查询超时，保留任务')
   }
-  onMiss()
-  const imageUrls=await Promise.all(images.map(async dataUrl=>(await api('upload',{dataUrl})).url))
-  const {taskId}=await api('atelier/create',{mode,imageUrls,prompt})
-  if(!taskId) throw Error()
-  for(let i=0;i<90;i++) {
-    await wait(2000)
-    const result=await api('atelier/status?taskId='+encodeURIComponent(taskId)+(cacheId?'&cache='+cacheId:''))
-    if(result instanceof Blob) return result
-    if(result.state==='fail') fail(detail(result.error)||'生成失败')
+  // One active job per account + look. Other tabs recheck KV after the lock.
+  if(!cacheId) return execute()
+  if(requests.has(slot)) {
+    const shared=await requests.get(slot)
+    if(shared || !images) return shared
   }
-  fail('查询超时')
+  if(!requests.has(slot)) {
+    const pending=window.navigator?.locks
+      ? window.navigator.locks.request(slot,execute)
+      : execute()
+    requests.set(slot,pending.finally(()=>requests.delete(slot)))
+  }
+  return requests.get(slot)
 }
 $('#generate').onclick=async()=>{
   const name=$('#spec').value.trim()||'Custom study'
@@ -509,7 +695,7 @@ $('#generate').onclick=async()=>{
       item.sourceId=await fingerprint(JSON.stringify([draft,name]))
       toast('正在查找或生成服装')
       item.image=await cutout(await job('garment',[data],
-        `Design a garment from this reference: ${name}. Front view, symmetrical flat lay, collar centered at top, sleeves pointing down, fill square. Only garment on solid chroma green #00ff00, no shadows, person, hanger or text.`,worker,key,'garment-'+item.sourceId))
+        `Design a garment from this reference: ${name}. Front view, symmetrical flat lay, collar centered at top, sleeves pointing down, fill square. Preserve sleeve length, neck opening, silhouette, hem, texture and trim from reference. Only the garment, transparent alpha background, no shadows, person, hanger or text.`,worker,key,'garment-'+item.sourceId))
       toast('新衣已入轨')
     } else {
       await wait(500)
@@ -538,6 +724,7 @@ function controls(id,labels,change) {
 controls('#poses',['正面','侧转','行走'],i=>pose=i)
 controls('#scenes',['石灰岩','展厅','后台'],i=>room=i)
 function studio(on) {
+  cancelRail()
   shooting=on
   main.classList.toggle('shoot',on)
   preview()
@@ -604,7 +791,10 @@ Promise.all([...rooms,...models,decode('model.png').catch(()=>null)]).then(image
     hang(item)
   })
   preview()
-  if(enabled()) restoreRail()
+  if(enabled()) {
+    restoreRail()
+    recoverJobs().catch(()=>toast('无法读取之前的任务'))
+  }
   window.addEventListener('resize',paint)
 }).catch(()=>toast('画面加载失败，请刷新'))
 

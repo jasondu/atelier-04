@@ -4,56 +4,74 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>ATELIER / 04</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:#ebe9e3;color:#20201e;font:12px Arial,sans-serif;overflow:hidden}
+*{box-sizing:border-box}html,body{overscroll-behavior:none}body{margin:0;background:#ebe9e3;color:#20201e;font:12px Arial,sans-serif;overflow:hidden}
 button,input,textarea{font:inherit;color:inherit}button{cursor:pointer;border:0;background:none;padding:12px;font-weight:600;letter-spacing:1px}
 button:hover,button.active{color:#bd4021}button:focus-visible{outline:2px solid #bd4021}
 header,footer,section{position:absolute;left:0;width:100%;display:flex;align-items:center;justify-content:space-between;padding:0 5vw}
-header{top:0;height:70px}strong{font-size:24px;letter-spacing:-1.6px}small,aside,output{font:10px monospace;letter-spacing:1px}
-header button{border:1px solid;border-radius:30px;padding:8px 16px}
+header{top:env(safe-area-inset-top);height:70px}strong{font-size:24px;letter-spacing:-1.6px}small,aside,output{font:10px monospace;letter-spacing:1px}
+header button{min-height:44px;padding:8px 4px}#modelBtn{margin-left:auto;margin-right:18px}
 main{position:relative;height:100dvh;overflow:hidden}
 .stage{position:absolute;inset:0;width:100%;height:100%;transition:transform .65s;transform-origin:50% 80%}
-#rail{position:absolute;top:74px;width:100%;transition:transform .65s cubic-bezier(.6,0,.2,1);height:155px}
+#rail{position:absolute;top:calc(74px + env(safe-area-inset-top));width:100%;transition:transform .65s cubic-bezier(.6,0,.2,1);height:155px}
 #rail:before{content:"";position:absolute;top:9px;width:100%;height:7px;background:linear-gradient(#555,#fff 38%,#aaa 65%,#555);box-shadow:0 4px 6px #0002}
-#rack{display:flex;overflow-x:auto;scrollbar-width:none;height:100%;padding:0 5vw;gap:6px}
-.item,#add{flex:none;position:relative;width:clamp(82px,14vh,130px);height:100%;padding:0;touch-action:pan-x;transform-origin:50% 9%;user-select:none}
-.item{touch-action:none;-webkit-touch-callout:none;cursor:grab}.item canvas{width:100%;height:100%;pointer-events:none}
+#rack{touch-action:none;overscroll-behavior:contain;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;display:flex;overflow-x:auto;scrollbar-width:none;height:100%;padding:0 5vw;gap:6px}
+.item,#add{flex:none;position:relative;width:clamp(82px,14vh,130px);height:100%;padding:0;touch-action:none;transform-origin:50% 9%;user-select:none}
+.item{cursor:grab}.item:active{cursor:grabbing}.item:disabled{pointer-events:none}.item canvas{display:block;width:100%;height:100%;pointer-events:none;transform-origin:50% 8%;filter:drop-shadow(1px 3px 2px #37271920)}
+.item[aria-pressed=true]:after{content:"";position:absolute;bottom:0;left:42%;width:16%;height:2px;background:#983e25}
 #add{width:45px;font:26px Arial;height:44px;background:#f8f7f1;border-radius:50%;margin-top:1px}
 .pending{animation:pulse .7s infinite alternate}
 @keyframes pulse{to{opacity:.35}}
-#ghost{z-index:10;position:fixed;pointer-events:none;transform:translateX(-50%);filter:drop-shadow(0 12px 10px #0003)}
+#ghost{z-index:10;position:fixed;pointer-events:none;transform-origin:50% 5%;filter:drop-shadow(0 12px 10px #0003)}
 footer{bottom:0;height:86px;background:#f5f4ef;border-top:1px solid #0002;padding-bottom:env(safe-area-inset-bottom)}
 .dark,output{background:#21211f;color:white;padding:15px 18px}
-.dark:hover{color:#ffd7bf}aside{position:absolute;left:5%;bottom:102px;line-height:1.8}
-section{bottom:86px;background:#f5f4efdd;padding:4px 3vw}section button{padding:10px 6px;font-size:11px}
-#frame{position:absolute;inset:80px 5% 145px;pointer-events:none;border:1px solid #fff9;color:white;padding:12px;font:11px monospace}
+.dark:hover{color:#ffd7bf}aside{position:absolute;bottom:86px;inset-inline:5%;display:flex;align-items:center;border-top:1px solid #26231c38;gap:12px;min-height:48px}
+.shoot aside{bottom:138px}
+#progress,#redo{font-size:11px;letter-spacing:0;min-height:44px;padding:4px 0}
+#progress{text-align:left;color:#87381c}
+#progress:disabled{pointer-events:none;color:#36332e;opacity:1;-webkit-text-fill-color:currentColor}
+#redo{margin-left:auto;white-space:nowrap}
+aside span{white-space:nowrap}
+@media(max-width:390px){aside{gap:7px;letter-spacing:0}strong{font-size:21px}}
+@media(prefers-reduced-motion:reduce){main *{transition:none!important;animation:none!important}}
+section{bottom:86px;background:#f5f4efdd;padding:4px 3vw}section button{min-height:44px;padding:8px 5px;font-size:11px}
+#frame{position:absolute;inset:calc(80px + env(safe-area-inset-top)) 5% 192px;pointer-events:none;border:1px solid #fff9;color:white;padding:12px;font:11px monospace}
 #frame:after,#frame:before{content:"";position:absolute;width:26px;height:26px;border:solid white}
 #frame:before{top:-1px;left:-1px;border-width:2px 0 0 2px}#frame:after{bottom:-1px;right:-1px;border-width:0 2px 2px 0}
-.shoot #rail{transform:translateY(-170%);visibility:hidden;transition:transform .65s,visibility 0s .65s}
+.shoot #rail{transform:translateY(calc(-170% - env(safe-area-inset-top)));visibility:hidden;transition:transform .65s,visibility 0s .65s}
 .shoot .stage{transform:scale(1.15)}
 main:not(.shoot) .studio,.shoot .edit,[hidden]{display:none}
 dialog{width:min(410px,94vw);background:#f8f7f1ed;backdrop-filter:blur(20px);padding:22px;border:none;color:inherit}
 dialog::backdrop{background:#16151044}h2{margin:5px 0 20px;letter-spacing:-1px}
 .close{float:right}input,textarea{width:100%;border:none;background:#fff;padding:12px;margin:7px 0 14px}
 #pad{display:block;width:min(100%,38dvh);margin:auto;aspect-ratio:1;touch-action:none;background:white;cursor:crosshair}
-label[for]{cursor:pointer;text-decoration:underline}output{position:absolute;top:32%;left:50%;transform:translateX(-50%);pointer-events:none;white-space:nowrap}
-@media(max-height:720px){#rail{height:120px;top:60px}header{height:58px}.item{width:82px}aside{bottom:90px}}
-#redo{position:absolute;right:5%;bottom:188px;background:#fffefaeb;border-radius:22px;font-size:11px}
-#progress{position:absolute;bottom:144px;right:5%;font-size:11px;letter-spacing:0;background:#fffefaeb;border-radius:20px;padding:10px;color:#333;max-width:65vw}
-#progress:disabled{pointer-events:none}
+label[for]{cursor:pointer;text-decoration:underline}output{position:absolute;bottom:8px;left:50%;transform:translateX(-50%);pointer-events:none;max-width:94%;width:max-content;text-align:center}
+@media(max-height:720px){#rail{height:120px;top:calc(60px + env(safe-area-inset-top))}header{height:58px}.item{width:82px}}
 #modelDialog p{line-height:1.7}
 #modelDialog label{display:inline-block}
 #save:disabled{opacity:.6}
+@media(max-width:360px){
+  section{padding-inline:1vw}section button{letter-spacing:0;padding-inline:4px}
+  aside{inset-inline:3%;font-size:9px}#progress,#redo{font-size:10px}
+}
+@media(max-height:500px) and (orientation:landscape){
+  header{height:44px}strong{font-size:18px}
+  #rail{top:44px;height:80px}.item{width:60px}
+  footer{height:54px;padding-bottom:0}aside,section{bottom:54px}.shoot aside{bottom:106px}
+  #frame{inset:48px 5% 155px}
+}
 </style>
 <main>
 <canvas class="stage" id="scene"></canvas><canvas class="stage" id="person"></canvas><canvas class="stage" id="look"></canvas>
 <header><strong>ATELIER / 04</strong><button id="modelBtn">模特 ↗</button><button id="key">KEY ↗</button></header>
 <div id="rail"><div id="rack"><button id="add" aria-label="新增手稿">+</button></div></div>
-<aside class="edit">01 / FITTING<br>下拉到胸口高度或轻点试穿</aside>
+<aside><span class="edit">01 / FITTING</span><span class="studio">02 / STUDIO</span>
+<button id="progress" aria-live="polite" disabled>下拉或轻点试穿</button>
+<button id="redo" hidden>重新生成 ↻</button></aside>
 <div id="frame" class="studio">STUDIO · 50MM F/2.0</div>
 <section class="studio"><div id="poses"></div><div id="scenes"></div></section>
 <footer class="edit"><button id="sketch">＋ SKETCH</button><button class="dark" id="shoot">进入棚拍 ↗</button></footer>
 <footer class="studio"><button id="back">← 返回试衣</button><button class="dark" id="save">快门 / PNG ↓</button></footer>
-<button id="redo" hidden>重新生成 ↻</button><button id="progress" hidden></button><output hidden></output>
+<output hidden></output>
 </main>
 <dialog id="modelDialog">
 <button class="close">✕</button><h2>MODEL / 模特</h2>
@@ -76,5 +94,5 @@ label[for]{cursor:pointer;text-decoration:underline}output{position:absolute;top
 <textarea id="spec" maxlength="300" placeholder="服装描述，例如朱红色短款夹克"></textarea>
 <button class="dark" id="generate">生成并挂入衣轨 ↑</button>
 </dialog>
-<script src="config.js"></script><script src="app.js?v=5"></script>
+<script src="config.js"></script><script src="app.js?v=6"></script>
 </html>
