@@ -3,6 +3,25 @@ const limit = 6 * 1024 * 1024
 const json = (data, status = 200) => Response.json(data, { status })
 const invalid = () => json({ error: 'Invalid request' }, 400)
 
+// Never forward raw provider messages, request headers, or signed URLs.
+function diagnostic(code, message='') {
+  const reasons = [
+    [/credit|balance|insufficient|payment/i,'额度不足'],
+    [/unauth|api.?key|token|authentication/i,'密钥验证失败'],
+    [/download|fetch image|image url|image_url|access.*image/i,'参考图读取失败'],
+    [/aspect.ratio/i,'画幅参数'],
+    [/transparent|background/i,'背景参数'],
+    [/resolution/i,'分辨率参数'],
+    [/model/i,'模型参数或权限'],
+    [/limit|too many/i,'请求限流'],
+    [/policy|safety|sensitive/i,'内容审核'],
+    [/timeout/i,'生成超时'],
+    [/invalid|parameter|required|input/i,'输入参数']
+  ]
+  const reason = reasons.find(([re])=>re.test(message))?.[1] || '服务异常'
+  return 'Kie ' + (/^[0-9]{3,6}$/.test(code) ? code : '') + ' ' + reason
+}
+
 async function route(request, env) {
   const url = new URL(request.url)
   const path = url.pathname
@@ -61,10 +80,10 @@ async function route(request, env) {
   }
   const response = await fetch(jobs + endpoint, init)
   const result = await response.json()
-  if (!response.ok || Number(result.code) !== 200) return json({ error: 'Kie request failed' }, 502)
+  if (!response.ok || Number(result.code) !== 200) return json({ error: diagnostic(result.code || response.status,result.msg || result.message) }, 502)
   if (!status) return json({ taskId: result.data.taskId })
   const { state, resultJson } = result.data
-  if (state !== 'success') return json({ state })
+  if (state !== 'success') return json({ state, error:state==='fail'?diagnostic(result.data.failCode,result.data.failMsg):undefined })
   const link = JSON.parse(resultJson).resultUrls[0]
   if (!/^https:\/\//.test(link)) return invalid()
   // Only fetch a result supplied by Kie. Keep canvas pixels readable across origins.
