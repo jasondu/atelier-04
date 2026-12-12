@@ -1,5 +1,5 @@
 const validId = id => typeof id==='string' && /^[\w-]{1,160}$/.test(id)
-const validCache = id => typeof id==='string' && /^(model|garment|hanging|fitting|studio)-[a-f0-9]{64}$/.test(id)
+const validCache = id => typeof id==='string' && /^(model|sheet|garment|hanging|fitting|studio)-[a-f0-9]{64}$/.test(id)
 const jobs = 'https://api.kie.ai/api/v1/jobs/'
 const limit = 6 * 1024 * 1024
 const json = (data, status = 200) => Response.json(data, { status })
@@ -91,6 +91,30 @@ async function route(request, env) {
       }})
     }
   }
+  // Only accept PNG crops for a completed sheet owned by this key.
+  // The ordered ID list is bound to its cache key; never overwrite another result.
+  if(request.method==='POST' && path==='/api/atelier/piece') {
+    if(!owner || +request.headers.get('Content-Length')>limit) return invalid()
+    const raw=await request.text()
+    if(raw.length>limit) return invalid()
+    const {ids,index,dataUrl}=JSON.parse(raw)||{}
+    if(!Array.isArray(ids)||ids.length<2||ids.length>4||new Set(ids).size!==ids.length||
+       !ids.every(id=>typeof id==='string' && /^a719c0d[0-4][a-f0-9]{56}$/.test(id))||
+       !Number.isInteger(index)||index<0||index>=ids.length||
+       typeof dataUrl!=='string'||!dataUrl.startsWith('data:image/png;base64,iVBORw0KGgo')) return invalid()
+    const prefix='looks:v1:'+await digest(owner)+':'
+    const sheet=prefix+'sheet-'+await digest(JSON.stringify(['sheet-v1',...ids]))
+    const dest=prefix+'garment-'+ids[index]
+    if(!await env.IMAGES.get(sheet,'stream')) return invalid()
+    if(await env.IMAGES.get(dest,'stream')) return json({saved:true})
+    let bytes
+    try {bytes=Uint8Array.from(atob(dataUrl.slice(22)),c=>c.charCodeAt(0))} catch {return invalid()}
+    if(bytes.length<45) return invalid()
+    const header=new DataView(bytes.buffer)
+    if(header.getUint32(12)!==0x49484452 || header.getUint32(16)>4096 || header.getUint32(20)>4096) return invalid()
+    await env.IMAGES.put(dest,bytes,{metadata:{type:'image/png',revision:await digest(bytes)}})
+    return json({saved:true})
+  }
   const inspect=path==='/api/atelier/inspect'
   const upload = path === '/api/upload'
   const status = path === '/api/atelier/status'
@@ -126,7 +150,8 @@ async function route(request, env) {
   } else {
     if (typeof body?.prompt !== 'string' || !body.prompt.trim() || body.prompt.length > 2000) return invalid()
     const mode = body.mode ?? 'garment'
-    const count = {model:1, garment:1, hanging:2, fitting:2, studio:3}[mode]
+    const count = {model:1, sheet:1, garment:1, hanging:2, fitting:2, studio:3}[mode]
+    if(mode==='sheet' && (!owner || !body.cacheId)) return invalid()
     const refs = body.imageUrls ?? [body.imageUrl]
     if (!Array.isArray(refs) || !Number.isInteger(count) || refs.length<count || refs.length>count+(['fitting','studio'].includes(mode)?2:0) || refs.some(ref =>
       typeof ref !== 'string' || !ref.startsWith(url.origin + '/image/') ||
@@ -143,7 +168,8 @@ async function route(request, env) {
     init.method = 'POST'
     init.body = JSON.stringify({ model: 'nano-banana-3', input: {
       prompt: body.prompt, image_input: refs,
-      aspect_ratio: (mode === 'garment' || mode === 'hanging') ? '1:1' : '9:16',
+      ...(mode==='sheet'?{resolution:'2K'}:{}),
+      aspect_ratio: (mode === 'sheet' || mode === 'garment' || mode === 'hanging') ? '1:1' : '9:16',
       ...(mode !== 'studio' ? {background:'transparent', output_format:'png'} : {})
     } })
   }
