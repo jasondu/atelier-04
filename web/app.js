@@ -21,7 +21,7 @@ async function decode(src) {
 const svg = (w,h,content) => decode('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(
   `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">${content}</svg>`))
 const scenes = ['limestone','gallery','backstage']
-const poses = ['front','turn','walk']
+const poses = ['front','turn','walk','pockets','lean','hip']
 // Layer 0 uses normalized coordinates so the side walls survive portrait crops.
 // Bake the light and plaster grain once. Switching needs only one texture blit.
 const roomNames=['石灰岩','展厅','后台']
@@ -98,7 +98,7 @@ function studioWall(index,grain) {
 const grain=plaster()
 const rooms=scenes.map((_,i)=>studioWall(i,grain))
 // All poses share the same head, torso and floor origin (120, 500).
-const models = poses.map((_,i) => svg(240,510,`
+const models = poses.slice(0,3).map((_,i) => svg(240,510,`
 <ellipse cx="120" cy="497" rx="103" ry="10" fill="#292119" opacity=".16"/>
 <g transform="translate(${[0,10,-6][i]} 0)">
 <path fill="#302a28" d="M90 42Q83 0 120 2Q157 2 151 48L158 114H80Z"/>
@@ -133,7 +133,10 @@ const layers = [$('#person'),$('#look')]
 const scene=$('#scene')
 function background(c,w,h,index=room) {
   const image=rooms[index]
-  if(index===0 && image.naturalWidth && w/h>.65) {
+  if(index>=3) {
+    const sw=Math.min(508,508*w/h), sh=Math.min(508,508*h/w)
+    c.drawImage(image,(508-sw)/2,(508-sh)*.6,sw,sh,0,0,w,h)
+  } else if(index===0 && image.naturalWidth && w/h>.65) {
     const width=h*image.width/image.height
     // Stretch the quiet wall only, retaining the proportions of the window.
     const wall=image.width*.58
@@ -153,7 +156,7 @@ function paintBackground() {
   renderedRoom=index
 }
 $('#backdrop').onclick=()=>{
-  fittingRoom=(fittingRoom+1)%rooms.length
+  fittingRoom=(fittingRoom+1)%roomNames.length
   $('#backdrop').textContent='背景 · '+roomNames[fittingRoom]
   paintBackground()
 }
@@ -195,18 +198,18 @@ function figure(c,x,y,k,clothes) {
       const width=worn.fitWidth||164
       c.drawImage(worn.image,-width/2,-418,width,width*worn.image.height/worn.image.width)
     }
-  } else if (!clothes) c.drawImage(models[pose],-120,-500)
+  } else if (!clothes) c.drawImage(models[0],-120,-500)
   else {
-    c.translate([0,10,-6][pose],-421)
-    c.scale(pose===1 ? .78 : .92,.92)
+    c.translate(0,-421)
+    c.scale(.92,.92)
     c.drawImage(worn.image,-100,0,200,200)
   }
   c.restore()
 }
 function paint(sceneOnly=false) {
   const w = main.clientWidth, h = main.clientHeight
-  const floor = shooting ? $('aside').offsetTop-14 : $('#quickSave').parentElement.offsetTop-16
-  scale = Math.min((floor - (shooting ? (90+h*.128) : rack.parentElement.offsetTop+rack.offsetHeight+28))/510,w/260)
+  const floor = $('#quickSave').parentElement.offsetTop-16
+  scale = Math.min((floor - (rack.parentElement.offsetTop+rack.offsetHeight+28))/510,w/260)
   scale = Math.max(.25,scale)
   anchor = {x:w/2,y:floor-421*scale}
   paintBackground()
@@ -215,7 +218,7 @@ function paint(sceneOnly=false) {
   print.hidden=!shot
   for(const layer of layers) layer.hidden=!!shot
   if(shot) {
-    const height=Math.min(510*scale,w*1.46)
+    const height=Math.min(floor-90,w*shot.height/shot.width)
     const width=height*shot.width/shot.height
     if(print.width!==shot.width || print.height!==shot.height) {
       print.width=shot.width
@@ -635,7 +638,7 @@ let original, person, fit, shot, version=0
 const results=new Map()
 const progress=$('#progress'), save=$('#save')
 const enabled=()=>!!(key && worker)
-const poseText=['facing camera standing straight','body turned 45 degrees, face toward camera','walking forward mid-stride, relaxed arms']
+const poseText=['facing camera standing straight','body turned 45 degrees, looking back over the shoulder toward the camera','walking forward mid-stride, relaxed arms','relaxed stance with both hands in existing trouser pockets, never add pockets','lean gently against a nearby vertical support with folded arms, legs crossed','one hand on hip and opposite arm relaxed']
 const roomText=['warm limestone studio with right-side window blinds, soft afternoon sunlight across plaster and pale stone floor','minimal modern art gallery with a rust-red abstract painting','backstage studio with dark curtains and practical lights']
 function pattern(item) {
   const cut=item.sourceId?.startsWith('atelier-top-') || item.sourceId==='atelier-collection-v2-5'
@@ -798,7 +801,7 @@ function beginScan(record) {
 }
 
 function feedback(message,action=null) {
-  $('aside').classList.toggle('idle',!shooting && !action && message.includes('下拉'))
+  $('aside').classList.toggle('idle',!action && (message.includes('下拉') || (shooting && message==='AI 试穿完成')))
   progress.hidden=!message
   progress.textContent=message
   progress.disabled=!action
@@ -816,14 +819,18 @@ redo.onclick=()=>{
 function updateSave() {
   redo.hidden=!(enabled() && (shooting?shot:fit))
   save.disabled=false
-  save.textContent=enabled() && !shot?'AI 棚拍 ↗':'导出 PNG ↓'
+  save.textContent=shot?'导出写真海报':enabled()?'生成最终写真':'导出本地预览'
+}
+const baseLook={name:'BASE / 00',sourceId:'basewear-v1'}
+function currentLook() {
+  return enabled() && shooting ? displayed?.item||baseLook : worn
 }
 function preview(sceneOnly=false) {
   version++
   stopScan()
   fit=results.get(worn)?.image
   if(fit) displayed={image:fit,item:worn}
-  shot=shooting && results.get(worn)?.shots.get(pose+'-'+room)
+  shot=shooting && results.get(currentLook())?.shots.get(pose+'-'+room)
   feedback(shot?'AI 成片':enabled()?(fit?'AI 试穿完成':'下拉或轻点试穿'):'本地演示 · 下拉或轻点试穿')
   updateSave()
   paint(sceneOnly)
@@ -837,15 +844,16 @@ function cached(record,id,run) {
 }
 async function renderAI(studioShot=false,force=false) {
   if(!enabled() || !person || !worn) return
-  dressed=true
+  if(!studioShot) dressed=true
   stopScan()
-  const ticket=++version, item=worn, base=worker, token=key, id=pose+'-'+room
+  const ticket=++version, item=studioShot?currentLook():worn, base=worker, token=key, id=pose+'-'+room
   const setting=poseText[pose]+', '+roomText[room]
   if(!results.has(item)) results.set(item,{shots:new Map(),pending:new Map()})
   const record=results.get(item)
   save.disabled=true
   redo.hidden=true
   const model=person
+  if(studioShot) save.textContent='正在准备写真…'
   let reused=false, unsaved=false
   async function make(mode,refs,prompt,parts,replace) {
     const cacheId=mode+'-'+await fingerprint(JSON.stringify(parts))
@@ -854,6 +862,7 @@ async function renderAI(studioShot=false,force=false) {
         record.started=Date.now()
         if(item===worn && model===person && !shooting) beginScan(record)
       }
+      if(ticket===version && mode==='studio') save.textContent='写真生成中…'
       if(ticket===version && !scan) feedback(resuming?'继续查询原任务':mode==='studio'?'棚拍生成中 · 请稍候':'试穿生成中 · 请稍候')
     })
     const image=await photo(blob)
@@ -866,6 +875,7 @@ async function renderAI(studioShot=false,force=false) {
     feedback('正在检查已保存成片')
     const parts=[model.sourceId||'atelier-model-v1',item.sourceId||await fingerprint(jpeg(item.image))]
     if(ticket!==version) return
+    if(item===baseLook) record.image=model
     if(!record.image || (force && !studioShot)) {
       if(record.started && record.pending.has('fit')) beginScan(record)
       const image=await cached(record,'fit',()=>make('fitting',
@@ -875,14 +885,17 @@ async function renderAI(studioShot=false,force=false) {
       reused=image.hit
     } else reused=true
     if(ticket!==version) return
-    showFit(record.image,item)
-    unsaved=fit.unsaved
+    if(item!==baseLook) showFit(record.image,item)
+    unsaved=record.image.unsaved
     paint()
     if(studioShot) {
       if(force || !record.shots.has(id)) {
         const reference=record.image
+        const direction=item===baseLook
+          ? 'Photograph the exact adult in the references, keeping the same face, hair, proportions, entire outfit and footwear. Full-length portrait, head and feet in frame, no text.'
+          : preserve+' '+pattern(item)+' Image 3 is the approved dressed model. Retain the entire outfit and identity from it.'
         const image=await cached(record,id+reference.revision,()=>make('studio',
-          [jpeg(model),jpeg(item.image),jpeg(reference)],preserve+' '+pattern(item)+' Image 3 is the approved dressed model. Retain the entire outfit and identity from it. Change only pose, setting and lighting: '+setting+'. 50mm lens, natural contact shadow, premium studio lighting.',[...parts,id,reference.revision],force))
+          [jpeg(model),jpeg(item.image||model),jpeg(reference)],direction+' Change only pose, setting and lighting: '+setting+'. 50mm lens, natural contact shadow, premium studio lighting.',[...parts,id,reference.revision],force))
         if(reference!==record.image) return
         record.shots.set(id,image)
         reused=image.hit
@@ -1111,35 +1124,102 @@ $('#generate').onclick=async()=>{
     if(!reduceMotion.matches) item.button.firstChild.animate([{opacity:.45,rotate:'-4deg'},{opacity:1,rotate:'2deg'},{rotate:'0deg'}],550)
   }
 }
-function controls(id,labels,change) {
-  const box=$(id)
-  labels.forEach((label,i)=>{
-    const b=document.createElement('button')
-    b.textContent=label
-    b.classList.toggle('active',!i)
-    b.onclick=()=>{
-      box.querySelector('.active').classList.remove('active')
-      b.classList.add('active')
-      change(i)
-      preview(id==='#scenes')
-      if(!enabled() && pose) feedback("姿势变化需 AI 棚拍")
-      if(!shot && enabled()) feedback('已选参数 · 点 AI 棚拍生成')
-    }
-    box.append(b)
-  })
+// IDs 0–2 are already part of saved look keys. Display order is independent.
+const poseChoices=[
+  [0,'自然站立','M25 25L19 28L15 51L18 52L23 35L22 56L23 86H29L32 60L35 86H41L42 56L41 35L46 52L49 51L45 28L39 25M22 50H42M23 86L20 89H29V86M35 86V89H44L41 86'],
+  [3,'双手插兜','M25 25L18 29L10 52L22 65L24 60L17 50L22 39L21 56L22 85M39 25L46 29L54 52L42 65L40 60L47 50L42 39L43 56L42 85M21 55H43M31 85L32 66L34 85M21 60L28 55M43 60L36 55'],
+  [1,'侧身回眸','M26 25Q17 32 22 45L17 60L25 62L21 87H28L34 66L35 86H42L43 57Q38 45 42 34L37 24M30 32L34 51L24 63L28 66L41 53L39 36M17 60L43 57'],
+  [2,'随性漫步','M26 25L19 31L13 52L5 62L9 65L20 53L24 41L22 54L39 56L41 39L46 52L58 56L59 53L50 47L41 28L37 25M24 54L18 68L7 82L14 87L16 85L14 82L31 66L34 59M28 55L38 75L47 88L57 87L56 84L51 83L39 56'],
+  [4,'倚靠姿态','M25 25L18 30L22 51L18 61L5 85L13 87L29 65L23 87H30L42 54L48 36L39 25M20 33L27 45L43 38L44 42L26 51L19 45M44 34L37 42L24 38M22 51L42 54M51 5V86M3 77L60 91'],
+  [5,'单手叉腰','M25 25L16 29L5 46L22 56L24 52L13 45L22 36L22 53L14 86H21L33 61L37 86H44L41 53L40 36L48 56L52 55L46 30L39 25M22 53H41']
+]
+function drawPose(node,path) {
+  const c=ctx(node)
+  c.save()
+  c.scale(2,2)
+  c.translate(16,1)
+  c.strokeStyle=c.fillStyle='#3a3935'
+  c.lineWidth=1.55
+  c.lineJoin=c.lineCap='round'
+  c.fill(new Path2D('M20 23Q23 19 22 12C22 -1 41 -1 42 12Q42 20 45 22L36 25L36 20Q42 16 35 9Q32 14 26 14Q25 19 29 21L28 25Z'))
+  c.stroke(new Path2D('M26 14Q26 22 32 22Q39 21 38 13M29 21L26 25Q32 30 38 25L35 21'))
+  c.stroke(new Path2D(path))
+  c.restore()
 }
-controls('#poses',['正面','侧转','行走'],i=>pose=i)
-controls('#scenes',roomNames,i=>room=i)
+const locations=[
+  ['cafe','阳光咖啡馆','sunlit Paris cafe with large windows and bentwood chairs'],
+  ['apartment','法式公寓','French apartment with wall moldings, chandelier, fireplace and parquet'],
+  ['street','城市街头','Paris city street with Haussmann buildings and a zebra crossing'],
+  ['cyclorama','极简影棚','minimal daylight photography studio with white cyclorama'],
+  ['park','户外公园','tree-lined park path with gently filtered daylight'],
+  ['cloister','石质长廊','Italian arched sandstone cloister in warm afternoon light']
+]
+const sceneChoices=[[0,'原图室内'],...locations.map(([,name],i)=>[3+i,name]),[1,'艺术展厅'],[2,'后台']]
+for(const [name,,prompt] of locations) {
+  scenes.push(name)
+  roomText.push(prompt)
+}
+const cards=[]
+function markChoices() {
+  for(const {button,id,kind} of cards) {
+    button.setAttribute('aria-pressed',String(id===(kind==='poses'?pose:room)))
+  }
+}
+function choices(kind,entries) {
+  const strip=$('#'+kind)
+  for(const [id,label,path] of entries) {
+    const button=document.createElement('button'), tile=canvas(192,192)
+    button.setAttribute('aria-label',label)
+    tile.setAttribute('aria-hidden','true')
+    button.append(tile,label)
+    cards.push({button,id,kind,tile})
+    if(path) drawPose(tile,path)
+    button.onclick=()=>{
+      if(kind==='poses') pose=id
+      else room=id
+      markChoices()
+      button.scrollIntoView({block:'nearest',inline:'nearest',behavior:reduceMotion.matches?'instant':'smooth'})
+      preview(true)
+      if(!enabled() && pose) feedback('姿势变化需开启 AI 写真')
+    }
+    strip.append(button)
+  }
+}
+choices('poses',poseChoices)
+choices('scenes',sceneChoices)
+function drawLocations(sheet) {
+  for(const {id,tile,kind,button} of cards) {
+    if(kind!=='scenes') continue
+    if(id>=3 && sheet) {
+      const i=id-3
+      rooms[id]=canvas(508,508)
+      ctx(rooms[id]).drawImage(sheet,i%3*512+2,Math.floor(i/3)*512+2,508,508,0,0,508,508)
+    }
+    button.hidden=!rooms[id]
+    if(!button.hidden) {
+      const img=rooms[id], size=Math.min(img.width,img.height)
+      ctx(tile).drawImage(img,(img.width-size)/2,(img.height-size)/2,size,size,0,0,192,192)
+    }
+  }
+}
 function studio(on) {
   cancelRail()
   shooting=on
-  if(on && !dressed) {
-    dressed=true
-    worn.button?.setAttribute('aria-pressed','true')
+  if(on) {
+    room=fittingRoom
+    markChoices()
+    for(const kind of ['poses','scenes']) {
+      const selected=cards.find(c=>c.kind===kind && c.id===(kind==='poses'?pose:room))
+      const strip=$('#'+kind)
+      strip.scrollLeft=selected.button.offsetLeft-strip.offsetLeft-strip.clientWidth/2+selected.button.offsetWidth/2
+    }
   }
+  $('#director').inert=!on
+  $('#caption').setAttribute('aria-hidden',String(!on))
+  $('#rail').inert=on
   main.classList.toggle('shoot',on)
   preview()
-  if(enabled() && results.get(worn)?.pending.has('fit')) renderAI()
+  if(!on && enabled() && results.get(worn)?.pending.has('fit')) renderAI()
 }
 $('#shoot').onclick=()=>worn && studio(true)
 $('#back').onclick=()=>studio(false)
@@ -1177,7 +1257,7 @@ function exportPoster() {
   c.translate(1022,248)
   c.rotate(Math.PI/2)
   const title=displayed?.item.name||(!enabled() && dressed?worn.name:'BASE / 00')
-  c.fillText('LOOK 04    /    '+poses[pose].toUpperCase()+'    /    '+title,0,0,1380)
+  c.fillText('LOOK 04    /    '+poses[shooting && shot?pose:0].toUpperCase()+'    /    '+title,0,0,1380)
   c.restore()
   c.fillRect(60,1710,960,3)
   c.font='bold 48px Arial'
@@ -1189,7 +1269,7 @@ function exportPoster() {
     if(!blob) return toast('无法导出')
     const a=document.createElement('a')
     a.href=URL.createObjectURL(blob)
-    a.download='atelier-04-'+poses[pose]+'.png'
+    a.download='atelier-04-'+poses[shooting && shot?pose:0]+'.png'
     a.click()
     setTimeout(()=>URL.revokeObjectURL(a.href),30000)
   },'image/png')
@@ -1233,6 +1313,8 @@ const optional=src=>decode(src).catch(()=>null)
 Promise.all([optional('sunroom.png'),optional('muse.png'),optional('collection.png'),
   loadHanger().catch(()=>null),...models]).then(async ([roomPhoto,muse,sheet,_,...images])=>{
   if(roomPhoto) { rooms[0]=roomPhoto; renderedRoom=-1 }
+  drawLocations(null)
+  optional('locations.png').then(drawLocations)
   original=person=muse||await optional('model.png')
   if(person) { person.layer=muse||whiteMatte(person); if(muse) person.sourceId='atelier-muse-v2' }
   models.splice(0,3,...images)

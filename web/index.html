@@ -7,7 +7,7 @@
 *{box-sizing:border-box}html,body{overscroll-behavior:none}body{margin:0;background:#ebe9e3;color:#20201e;font:12px Arial,sans-serif;overflow:hidden}
 button,input,textarea{font:inherit;color:inherit}button{cursor:pointer;border:0;background:none;padding:12px;font-weight:600;letter-spacing:1px}
 button:hover,button.active{color:#bd4021}button:focus-visible{outline:2px solid #bd4021}
-header,footer,section{position:absolute;left:0;width:100%;display:flex;align-items:center;justify-content:space-between;padding:0 5vw}
+header,footer{position:absolute;left:0;width:100%;display:flex;align-items:center;justify-content:space-between;padding:0 5vw}
 header{top:env(safe-area-inset-top);height:70px}strong{font-size:24px;letter-spacing:-1.6px}small,aside,output{font:10px monospace;letter-spacing:1px}
 header button{min-height:44px;padding:8px 4px}#backdrop{font-size:11px;letter-spacing:0;margin-left:auto}
 #modelBtn{margin:0 10px} .shoot #modelBtn{margin-left:auto}
@@ -27,7 +27,6 @@ main{position:relative;height:100dvh;overflow:hidden}
 footer{bottom:0;height:86px;background:#f5f4ef;border-top:1px solid #0002;padding-bottom:env(safe-area-inset-bottom)}
 .dark,output{background:#21211f;color:white;padding:15px 18px}
 .dark:hover{color:#ffd7bf}aside{position:absolute;bottom:86px;inset-inline:5%;display:flex;align-items:center;border-top:1px solid #26231c38;gap:12px;min-height:48px}
-.shoot aside{bottom:138px}
 #progress,#redo{font-size:11px;letter-spacing:0;min-height:44px;padding:4px 0}
 #progress{text-align:left;color:#87381c}
 #progress:disabled{pointer-events:none;color:#36332e;opacity:1;-webkit-text-fill-color:currentColor}
@@ -35,13 +34,8 @@ footer{bottom:0;height:86px;background:#f5f4ef;border-top:1px solid #0002;paddin
 aside span{white-space:nowrap}
 @media(max-width:390px){aside{gap:7px;letter-spacing:0}strong{font-size:21px}}
 @media(prefers-reduced-motion:reduce){main *{transition:none!important;animation:none!important}}
-section{bottom:86px;background:#f5f4efdd;padding:4px 3vw}section button{min-height:44px;padding:8px 5px;font-size:11px}
-#frame{position:absolute;inset:calc(80px + env(safe-area-inset-top)) 5% 192px;pointer-events:none;border:1px solid #29272038;color:#35332d;padding:12px;font:11px monospace}
-#frame:after,#frame:before{content:"";position:absolute;width:26px;height:26px;border:solid #35332d}
-#frame:before{top:-1px;left:-1px;border-width:2px 0 0 2px}#frame:after{bottom:-1px;right:-1px;border-width:0 2px 2px 0}
 .shoot #rail{transform:translateY(calc(-170% - env(safe-area-inset-top)));visibility:hidden;transition:transform .65s,visibility 0s .65s}
-.shoot .stage{transform:scale(1.15)}
-main:not(.shoot) .studio,.shoot .edit,[hidden]{display:none}
+main:not(.shoot) .studio,.shoot .edit:not(footer),[hidden]{display:none}
 dialog{width:min(410px,94vw);background:#f8f7f1ed;backdrop-filter:blur(20px);padding:22px;border:none;color:inherit}
 dialog::backdrop{background:#16151044}h2{margin:5px 0 20px;letter-spacing:-1px}
 .close{float:right}input,textarea{width:100%;border:none;background:#fff;padding:12px;margin:7px 0 14px}
@@ -52,23 +46,20 @@ label[for]{cursor:pointer;text-decoration:underline}output{position:absolute;bot
 #modelDialog label{display:inline-block}
 #save:disabled{opacity:.6}
 @media(max-width:360px){
-  section{padding-inline:1vw}section button{letter-spacing:0;padding-inline:4px}
   aside{inset-inline:3%;font-size:9px}#progress,#redo{font-size:10px}
 }
 @media(max-height:500px) and (orientation:landscape){
   header{height:44px}strong{font-size:18px}
   #rail{top:44px;height:80px}.item{width:60px}
-  footer{height:54px;padding-bottom:0}aside,section{bottom:54px}.shoot aside{bottom:106px}
-  #frame{inset:48px 5% 155px}
 }
 </style>
-<link rel="stylesheet" href="atelier.css?v=12">
+<link rel="stylesheet" href="atelier.css?v=13">
 <main class="loading">
 <canvas class="stage" id="scene"></canvas><canvas class="stage" id="person"></canvas><canvas class="stage" id="look"></canvas>
 <canvas id="curtain" class="stage" hidden aria-hidden="true"></canvas>
 <canvas id="light" width="600" height="1080" hidden aria-hidden="true"></canvas>
 <div class="stage" style="pointer-events:none"><canvas id="capture" hidden></canvas></div>
-<header><strong>ATELIER / 04</strong><button id="options" aria-label="工作室设置" aria-expanded="false" aria-controls="menu">···</button></header>
+<header><strong>ATELIER / 04</strong><button id="back" class="studio" aria-label="返回试衣">← 返回试衣</button><button id="options" class="edit" aria-label="工作室设置" aria-expanded="false" aria-controls="menu">···</button></header>
 <div id="menu" hidden><button class="edit" id="backdrop" title="切换试衣背景">背景 · 石灰岩</button><button id="modelBtn">模特 ↗</button><button id="key">KEY ↗</button></div>
 <div id="rail"><div id="rack">
   <button id="add" aria-haspopup="dialog" aria-controls="desk" aria-label="点击空衣架提取衣服">
@@ -76,17 +67,21 @@ label[for]{cursor:pointer;text-decoration:underline}output{position:absolute;bot
     <span id="extractTip" aria-live="polite">点击提取衣服</span>
   </button>
 </div></div>
-<aside><span class="edit">01 / FITTING</span><span class="studio">02 / STUDIO</span>
+<aside><span class="edit">01 / FITTING</span>
 <button id="progress" aria-live="polite" disabled>下拉或轻点试穿</button>
 <button id="redo" hidden>重新生成 ↻</button></aside>
-<div id="frame" class="studio">STUDIO · 50MM F/2.0</div>
-<section class="studio"><div id="poses"></div><div id="scenes"></div></section>
+<div id="caption">AI写真 · 姿势与背景选择</div>
+<div id="director" inert>
+  <section aria-labelledby="poseTitle"><h2 id="poseTitle">人物姿势</h2><div class="strip" id="poses"></div></section>
+  <section aria-labelledby="sceneTitle"><h2 id="sceneTitle">更换背景</h2><div class="strip" id="scenes"></div></section>
+  <button id="save">生成最终写真</button>
+</div>
 <div id="dots" class="edit" aria-hidden="true"></div>
 <footer class="edit">
 <button id="shoot" aria-label="进入棚拍"><svg viewBox="0 0 24 24"><path d="M2 7H7L9 4H15L17 7H22V20H2Z"/><circle cx="12" cy="13" r="4"/></svg></button>
 <button id="quickSave" aria-label="保存当前试衣海报"><svg viewBox="0 0 24 24"><path d="M3 3H17L21 7V21H3ZM7 3V10H16V3M7 21V14H17V21M13 5V8"/></svg></button>
 </footer>
-<footer class="studio"><button id="back">← 返回试衣</button><button class="dark" id="save">快门 / PNG ↓</button></footer>
+
 <output hidden></output>
 </main>
 <dialog id="modelDialog">
@@ -111,5 +106,5 @@ label[for]{cursor:pointer;text-decoration:underline}output{position:absolute;bot
 <textarea id="spec" maxlength="300" placeholder="服装描述，例如朱红色短款夹克"></textarea>
 <label><input style="width:auto" id="drape" type="checkbox"> AI 悬挂细节（首次额外生成 1 张）</label><br><button class="dark" id="generate">提取并挂入衣轨 ↑</button>
 </dialog>
-<script src="config.js"></script><script src="app.js?v=12"></script>
+<script src="config.js"></script><script src="app.js?v=13"></script>
 </html>
