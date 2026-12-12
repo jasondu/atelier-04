@@ -1,3 +1,5 @@
+const validId = id => typeof id==='string' && /^[\w-]{1,160}$/.test(id)
+const validCache = id => typeof id==='string' && /^(garment|fitting|studio)-[a-f0-9]{64}$/.test(id)
 const jobs = 'https://api.kie.ai/api/v1/jobs/'
 const limit = 6 * 1024 * 1024
 const json = (data, status = 200) => Response.json(data, { status })
@@ -49,7 +51,7 @@ async function route(request, env) {
   const cacheId = url.searchParams.get('cache')
   let storage
   if (cache || cacheId) {
-    if (!owner || !get || !/^(garment|fitting|studio)-[a-f0-9]{64}$/.test(cacheId || '')) return invalid()
+    if (!owner || !get || !validCache(cacheId)) return invalid()
     storage = 'looks:v1:' + await digest(owner) + ':' + cacheId
     if (cache) {
       const saved = await env.IMAGES.getWithMetadata(storage, 'arrayBuffer')
@@ -87,7 +89,7 @@ async function route(request, env) {
   let endpoint
   if (status) {
     const id = url.searchParams.get('taskId')
-    if (!/^[\w-]{1,160}$/.test(id || '')) return invalid()
+    if (!validId(id)) return invalid()
     endpoint = 'recordInfo?taskId=' + encodeURIComponent(id)
   } else {
     if (typeof body?.prompt !== 'string' || !body.prompt.trim() || body.prompt.length > 2000) return invalid()
@@ -98,12 +100,19 @@ async function route(request, env) {
       typeof ref !== 'string' || !ref.startsWith(url.origin + '/image/') ||
       !/^[/]image[/][a-f0-9-]{36}$/.test(ref.slice(url.origin.length))
     )) return invalid()
+    // Best-effort cross-device recovery. KV is not an atomic lock.
+    if (body.cacheId) {
+      if (!owner || !validCache(body.cacheId) || !body.cacheId.startsWith(mode+'-')) return invalid()
+      storage='looks:v1:'+await digest(owner)+':'+body.cacheId
+      const existing=await env.IMAGES.get('pending:'+storage)
+      if(validId(existing)) return json({taskId:existing,resumed:true})
+    }
     endpoint = 'createTask'
     init.method = 'POST'
     init.body = JSON.stringify({ model: 'nano-banana-3', input: {
       prompt: body.prompt, image_input: refs,
       aspect_ratio: mode === 'garment' ? '1:1' : '9:16',
-      ...(mode === 'fitting' ? {background:'transparent', output_format:'png'} : {})
+      ...(mode !== 'studio' ? {background:'transparent', output_format:'png'} : {})
     } })
   }
   init.headers.Accept = 'application/json'
@@ -124,8 +133,23 @@ async function route(request, env) {
   if (!result || typeof result!=='object') return json({error:'Kie 响应为空'},502)
   if (!response.ok || Number(result.code) !== 200) return json({ error: diagnostic(result.code || response.status,result.msg || result.message) }, 502)
   if (!result.data) return json({error:'Kie 缺少任务信息'},502)
-  if (!status) return json({ taskId: result.data.taskId })
+  if (!status) {
+    const taskId=result.data.taskId
+    if(!validId(taskId)) return json({error:'Kie 缺少任务信息'},502)
+    // Return the provider receipt even when persisting it fails.
+    if(storage) {
+      try { await env.IMAGES.put('pending:'+storage,taskId,{expirationTtl:86400}) }
+      catch { return json({taskId,localRecoveryOnly:true}) }
+    }
+    return json({taskId})
+  }
+  const pending=storage?'pending:'+storage:null
+  const taskId=url.searchParams.get('taskId')
+  async function finish() {
+    if(pending && await env.IMAGES.get(pending)===taskId) await env.IMAGES.delete(pending)
+  }
   const { state, resultJson } = result.data
+  if(state==='fail') await finish().catch(()=>{})
   if (state !== 'success') return json({ state, error:state==='fail'?diagnostic(result.data.failCode,result.data.failMsg):undefined })
   const link = JSON.parse(resultJson).resultUrls[0]
   if (!/^https:\/\//.test(link)) return invalid()
@@ -139,7 +163,10 @@ async function route(request, env) {
     const revision=await digest(url.searchParams.get('taskId'))
     const headers={'Content-Type':type,'X-Atelier-Version':revision}
     try {
+      const active=await env.IMAGES.get(pending)
+      if(active && active!==taskId) return json({error:'Kie 任务已更新'},409)
       await env.IMAGES.put(storage, bytes, {metadata:{type,revision}})
+      await finish().catch(()=>{})
     } catch {
       headers['X-Atelier-Storage']='failed'
     }
