@@ -55,7 +55,7 @@ async function route(request, env) {
     return json({ url: url.origin + id })
   }
   const init = { headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
-    redirect: 'error', signal: AbortSignal.timeout(25000) }
+    redirect: 'manual', signal: AbortSignal.timeout(25000) }
   let endpoint
   if (status) {
     const id = url.searchParams.get('taskId')
@@ -87,6 +87,7 @@ async function route(request, env) {
   }
   let result
   try {
+    if (response.status >= 300 && response.status < 400) return json({error:"Kie 拒绝跳转"},502)
     result = await response.json()
   } catch {
     const kind = response.headers.get('content-type')?.includes('html')?'网页响应':'非标准响应'
@@ -101,7 +102,7 @@ async function route(request, env) {
   const link = JSON.parse(resultJson).resultUrls[0]
   if (!/^https:\/\//.test(link)) return invalid()
   // Only fetch a result supplied by Kie. Keep canvas pixels readable across origins.
-  const file = await fetch(link, { redirect: 'error', signal: AbortSignal.timeout(20000) })
+  const file = await fetch(link, { redirect: 'manual', signal: AbortSignal.timeout(20000) })
   const type = file.headers.get('content-type') || ''
   if (!file.ok || !/^image\/(png|jpeg|webp)\b/.test(type)) return json({ error: 'Invalid output' }, 502)
   return new Response(file.body, { headers: { 'Content-Type': type } })
