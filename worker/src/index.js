@@ -78,9 +78,23 @@ async function route(request, env) {
       ...(mode === 'fitting' ? {background:'transparent', output_format:'png'} : {})
     } })
   }
-  const response = await fetch(jobs + endpoint, init)
-  const result = await response.json()
+  init.headers.Accept = 'application/json'
+  let response
+  try {
+    response = await fetch(jobs + endpoint, init)
+  } catch (error) {
+    return json({error:error.name==='TimeoutError'?'Kie 连接超时':'Kie 连接异常'},502)
+  }
+  let result
+  try {
+    result = await response.json()
+  } catch {
+    const kind = response.headers.get('content-type')?.includes('html')?'网页响应':'非标准响应'
+    return json({error:'Kie '+response.status+' '+kind},502)
+  }
+  if (!result || typeof result!=='object') return json({error:'Kie 响应为空'},502)
   if (!response.ok || Number(result.code) !== 200) return json({ error: diagnostic(result.code || response.status,result.msg || result.message) }, 502)
+  if (!result.data) return json({error:'Kie 缺少任务信息'},502)
   if (!status) return json({ taskId: result.data.taskId })
   const { state, resultJson } = result.data
   if (state !== 'success') return json({ state, error:state==='fail'?diagnostic(result.data.failCode,result.data.failMsg):undefined })
@@ -100,7 +114,10 @@ export default {
     let response
     try {
       response = request.method === 'OPTIONS' ? new Response(null, { status: 204 }) : await route(request, env)
-    } catch { response = json({ error: 'Service unavailable' }, 502) }
+    } catch (error) {
+      const reason = {TypeError:'请求格式异常',RangeError:'请求超限',SyntaxError:'解析失败',ReferenceError:'运行环境异常'}[error.name] || '代理异常'
+      response = json({ error:'Kie '+reason },502)
+    }
     const headers = response.headers
     headers.set('Access-Control-Allow-Origin', env.SITE_ORIGIN)
     headers.set('Access-Control-Allow-Headers', 'Content-Type, X-Kie-Api-Key')
