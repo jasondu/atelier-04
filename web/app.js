@@ -370,23 +370,43 @@ function fittingInput(model,item,previous) {
 function clothingRefs(item,model) {
   return (item.layers||[item]).map(piece=>jpeg(piece.image||model))
 }
-$('#clearLook').onclick=()=>{
+// Only commit visible outfits. AI images and studio shots stay in results.
+const lookHistory=[]
+function rememberLook(item) {
+  if(lookHistory.at(-1)!==item) lookHistory.push(item)
+}
+function markWorn() {
+  const active=dressed?layersOf(worn):[]
+  document.querySelectorAll('.item').forEach(el=>el.setAttribute('aria-pressed',String(active.includes(items.get(el)))))
+}
+function restoreLook() {
+  lookHistory.length=0
   dressed=false
   displayed=fit=shot=null
   version++
   stopScan()
-  document.querySelectorAll('.item').forEach(el=>el.setAttribute('aria-pressed','false'))
+  markWorn()
   feedback('')
   updateSave()
   paint()
+}
+$('#clearLook').onclick=$('#restoreLook').onclick=restoreLook
+$('#undoLook').onclick=()=>{
+  lookHistory.pop()
+  if(!lookHistory.length) return restoreLook()
+  worn=lookHistory.at(-1)
+  displayed=null
+  markWorn()
+  preview()
+  feedback('')
 }
 function wear(item) {
   if(!item.kind && item.button && enabled()) return askKind(item)
   const previous=enabled()?displayed?.item:worn
   worn=combine(dressed?previous:null,item)
-  const active=worn.layers||[worn]
-  document.querySelectorAll('.item').forEach(el=>el.setAttribute('aria-pressed',String(active.includes(items.get(el)))))
   dressed=true
+  markWorn()
+  if(!enabled()) rememberLook(worn)
   preview()
   if(enabled()) return renderAI()
   if(!reduceMotion.matches) $('#look').animate([{clipPath:'inset(0 0 100%)',filter:'brightness(3)'},{clipPath:'inset(0)',filter:'none'}],480)
@@ -924,6 +944,7 @@ $('#apply').onclick=()=>{
     return
   }
   displayed=null
+  lookHistory.length=0
   results.clear()
   preview()
   if(enabled() && dressed) feedback('开始 AI 试穿 ↗',()=>renderAI())
@@ -1068,6 +1089,7 @@ function showFit(image,item) {
     ],{duration:520,easing:'ease-out',fill:'forwards'})
     if(reveal) reveal.onfinish=()=>{curtain.hidden=true;reveal.cancel();reveal=null}
   }
+  rememberLook(item)
   displayed={image,item}
   fit=image
 }
@@ -1211,6 +1233,7 @@ redo.onclick=studioRedo.onclick=()=>{
   if(confirm('重新生成将消耗 Kie 额度，成功后替换当前成片。继续吗？')) renderAI(shooting,true)
 }
 function updateSave() {
+  $('#undoLook').hidden=$('#restoreLook').hidden=!lookHistory.length
   redo.hidden=!(enabled() && !shooting && fit)
   studioRedo.hidden=!(enabled() && shooting && shot)
   save.disabled=false
@@ -1224,7 +1247,10 @@ function preview(sceneOnly=false) {
   version++
   stopScan()
   fit=dressed?results.get(worn)?.image:null
-  if(fit) displayed={image:fit,item:worn}
+  if(fit) {
+    rememberLook(worn)
+    displayed={image:fit,item:worn}
+  }
   shot=shooting && results.get(currentLook())?.shots.get(pose+'-'+room)
   feedback(shot?'AI 成片':!shooting && enabled() && fit?'AI 试穿完成':'',null,true)
   updateSave()
@@ -1323,6 +1349,7 @@ function switchPerson(img,generated=false) {
   person=img
   person.layer=generated?img:img===original?original.layer:whiteMatte(img)
   displayed=null
+  lookHistory.length=0
   results.clear()
   $('#identity').textContent=img===original?'默认 · AI 写实模特':generated?'AI 全身模特 · 本次会话':'已选择真人照片 · 本次会话'
   $('#modelDialog').close()

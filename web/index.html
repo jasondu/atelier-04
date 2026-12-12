@@ -45,7 +45,7 @@ label[for]{cursor:pointer;text-decoration:underline}
   #rail{top:44px;height:80px}.item{width:60px}
 }
 </style>
-<link rel="stylesheet" href="atelier.css?v=20">
+<link rel="stylesheet" href="atelier.css?v=21">
 <main class="loading">
 <canvas class="stage" id="scene"></canvas><canvas class="stage" id="person"></canvas><canvas class="stage" id="look"></canvas>
 <canvas id="curtain" class="stage" hidden aria-hidden="true"></canvas>
@@ -70,6 +70,8 @@ label[for]{cursor:pointer;text-decoration:underline}
 </div>
 <div id="dots" class="edit" aria-hidden="true"></div>
 <footer class="edit">
+<button id="undoLook" hidden aria-label="撤销上一次试穿" title="撤销上一次试穿"><svg viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" d="M9 4 3 10l6 6M3 10h10q8 0 8 9"/></svg></button>
+<button id="restoreLook" hidden aria-label="还原当前模特的初始穿搭" title="还原初始穿搭"><svg viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" d="M4 5v14M20 5 7 12l13 7Z"/></svg></button>
 <button id="redo" hidden aria-label="重新生成试穿" title="重新生成试穿"><svg viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" d="M20 10A8.2 8.2 0 1 0 19.5 15M20 4.5V10H14.5"/></svg></button>
 <button id="shoot" aria-label="进入棚拍"><svg viewBox="0 0 24 24"><path d="M2 7H7L9 4H15L17 7H22V20H2Z"/><circle cx="12" cy="13" r="4"/></svg></button>
 <button id="quickSave" aria-label="保存当前试衣海报"><svg viewBox="0 0 24 24"><path d="M3 3H17L21 7V21H3ZM7 3V10H16V3M7 21V14H17V21M13 5V8"/></svg></button>
@@ -132,5 +134,5 @@ label[for]{cursor:pointer;text-decoration:underline}
 <textarea id="spec" maxlength="300" placeholder="服装描述，例如朱红色短款夹克"></textarea>
 <label><input style="width:auto" id="drape" type="checkbox"> AI 悬挂细节（首次额外生成 1 张）</label><br><button class="dark" id="generate">提取并挂入衣轨 ↑</button>
 </dialog>
-<script src="config.js"></script><script src="app.js?v=20"></script>
+<script src="config.js"></script><script src="app.js?v=21"></script>
 </html>
