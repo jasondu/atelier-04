@@ -260,8 +260,10 @@ function figure(c,x,y,k,clothes) {
       c.shadowColor='#23180f38'
       c.shadowBlur=4*k
       c.shadowOffsetY=3*k
-      const width=worn.fitWidth||164
-      c.drawImage(worn.image,-width/2,-418,width,width*worn.image.height/worn.image.width)
+      for(const piece of worn.layers||[worn]) {
+        const width=piece.fitWidth||164
+        c.drawImage(piece.image,-width/2,lower(piece)?-265:-418,width,width*piece.image.height/piece.image.width)
+      }
     }
   } else if (!clothes) c.drawImage(models[0],-120,-500)
   else {
@@ -316,10 +318,42 @@ function paint(sceneOnly=false) {
     c.restore()
   })
 }
+const combinations=new Map()
+const lower=item=>item.kind==='pants'||item.kind==='skirt'
+function combine(previous,next) {
+  if(!next.kind || next.kind==='set' || !previous?.kind || previous.kind==='set') return next
+  const order=['top','pants','skirt','dress','outer']
+  const layers=(previous.layers||[previous]).filter(old=>{
+    if(old.kind===next.kind || (lower(old)&&lower(next))) return false
+    return old.kind==='outer'||next.kind==='outer'||(old.kind!=='dress' && next.kind!=='dress')
+  })
+  if(!layers.length) return next
+  layers.push(next)
+  layers.sort((a,b)=>order.indexOf(a.kind)-order.indexOf(b.kind))
+  const sourceId='mix-v1:'+JSON.stringify(layers.map(i=>[i.kind,i.sourceId||i.name]))
+  if(!combinations.has(sourceId)) combinations.set(sourceId,{
+    kind:'mix',layers,sourceId,name:layers.map(i=>i.name).join(' / ')
+  })
+  return combinations.get(sourceId)
+}
+function clothingRefs(item,model) {
+  return (item.layers||[item]).map(piece=>jpeg(piece.image||model))
+}
+$('#clearLook').onclick=()=>{
+  dressed=false
+  displayed=fit=shot=null
+  version++
+  stopScan()
+  document.querySelectorAll('.item').forEach(el=>el.setAttribute('aria-pressed','false'))
+  feedback('')
+  updateSave()
+  paint()
+}
 function wear(item) {
-  document.querySelectorAll('.item').forEach(el=>el.setAttribute('aria-pressed',String(el===item.button)))
+  worn=combine(dressed?worn:null,item)
+  const active=worn.layers||[worn]
+  document.querySelectorAll('.item').forEach(el=>el.setAttribute('aria-pressed',String(active.includes(items.get(el)))))
   dressed=true
-  worn = item
   preview()
   if(enabled()) return renderAI()
   if(!reduceMotion.matches) $('#look').animate([{clipPath:'inset(0 0 100%)',filter:'brightness(3)'},{clipPath:'inset(0)',filter:'none'}],480)
@@ -524,7 +558,7 @@ function hang(item, first=false) {
       c.restore()
       // The ends are inside the shoulders, including on narrow coats.
       const shoulders=item.span===192?93:116
-      c.drawImage(hanger,0,256,1296,400,120-shoulders/2,63,shoulders,61)
+      if(!lower(item)) c.drawImage(hanger,0,256,1296,400,120-shoulders/2,63,shoulders,61)
     } else {
       // Keep the rail usable if the photo fails to load.
       c.strokeStyle='#393530'
@@ -533,7 +567,17 @@ function hang(item, first=false) {
     }
     const cloth=item.hanging||item.image
     const width=Math.min(item.span||234,278*cloth.width/cloth.height)
+    if(lower(item)) {
+      c.fillStyle='#706961'
+      c.fillRect(62,65,116,3)
+    }
     c.drawImage(cloth,120-width/2,69,width,width*cloth.height/cloth.width)
+    if(lower(item)) {
+      const metal=c.createLinearGradient(0,66,0,86)
+      ;['#554f47','#f3ede4','#8c847b','#49423b'].forEach((v,i)=>metal.addColorStop(i/3,v))
+      c.fillStyle=metal
+      for(const side of [-1,1]) c.fillRect(114+side*30,64,12,23)
+    }
     c.restore()
     if(item.sourceId) b.dataset.cloud=item.sourceId
     b.disabled = !!item.pending
@@ -556,6 +600,164 @@ function hang(item, first=false) {
   return refresh
 }
 
+const kinds={top:'上衣',outer:'外套',pants:'裤子',skirt:'半裙',dress:'连衣裙',set:'整套'}
+const targets={top:'inner top or shirt',outer:'outer layer or jacket',pants:'trousers or shorts',skirt:'skirt',dress:'one-piece dress or jumpsuit',set:'complete coordinated outfit'}
+const kindCodes=['top','outer','pants','skirt','dress','set']
+// Versioned prefix survives wardrobe pagination and recovery without a separate KV write.
+function restoredKind(id) {
+  return id.startsWith('a719c0d')?kindCodes[Number(id[7])]:undefined
+}
+const pieces=$('#pieces'), inspect=$('#inspect'), generate=$('#generate')
+let whole=false, draftVersion=0, identifying=false, reading=false, photoUpload
+// Reuse the public reference within its one-hour lifetime, never across accounts.
+async function outfitURL(data,base,token,upload) {
+  if(photoUpload?.data===data && photoUpload.base===base && photoUpload.token===token && photoUpload.until>Date.now()) return photoUpload.url
+  const until=Date.now()+45*60000
+  const {url}=await upload({dataUrl:data})
+  if(!url) throw Error()
+  photoUpload={data,base,token,url,until}
+  return url
+}
+function selectedPieces() {
+  if(whole) return [{kind:'set',label:''}]
+  return Array.from(pieces.children).filter(row=>row.children[0].checked).map(row=>({
+    row,kind:row.children[1].value,label:row.children[2].value.trim()
+  }))
+}
+function estimate() {
+  const active=enabled() && !!pad.sourceId
+  $('#splitPanel').hidden=!active
+  const list=active?selectedPieces():[]
+  const count=active?list.length:1
+  const unique=new Set(list.map(i=>i.kind+':'+i.label))
+  const duplicate=unique.size!==list.length
+  const extra=!whole && $('#drape').checked && !$('#drape').disabled
+  $('#estimate').textContent=duplicate?'同类单品请用颜色或位置区分':count?
+    '已选 '+count+' 件 · 最多生成 '+count*(extra?2:1)+' 张，缓存命中免生成。':'请先识别穿搭或手动添加单品。'
+  generate.disabled=reading || generating || identifying || !count || duplicate
+  generate.textContent=active && count?(whole?'整套提取':'提取 '+count+' 件')+'并挂入衣轨 ↑':'提取并挂入衣轨 ↑'
+  inspect.disabled=reading || identifying
+  $('#addPiece').disabled=identifying || pieces.children?.length>=8
+}
+function addRow(kind='top',label='') {
+  const row=document.createElement('div'), box=document.createElement('input')
+  box.type='checkbox'
+  box.checked=true
+  box.setAttribute('aria-label','选择'+(label||kinds[kind]))
+  const select=document.createElement('select')
+  select.setAttribute('aria-label','服装类别')
+  for(const k of kindCodes.slice(0,-1)) select.add(new Option(kinds[k],k))
+  select.value=kind
+  const input=document.createElement('input')
+  input.type='text'
+  input.maxLength=32
+  input.placeholder='颜色或位置（可选）'
+  input.setAttribute('aria-label','单品描述')
+  input.value=label
+  row.append(box,select,input)
+  pieces.append(row)
+}
+function setMode(value) {
+  whole=value
+  $('#drape').disabled=whole || !enabled() || !hanger
+  $('#separate').setAttribute('aria-pressed',String(!whole))
+  $('#together').setAttribute('aria-pressed',String(whole))
+  $('#pieceEditor').hidden=whole
+  estimate()
+}
+function resetPieces() {
+  draftVersion++
+  reading=identifying=false
+  photoUpload=null
+  pieces.textContent=''
+  $('#inspectStatus').textContent='识别可能消耗额度，也可手动添加。'
+  setMode(false)
+}
+$('#separate').onclick=()=>setMode(false)
+$('#together').onclick=()=>setMode(true)
+$('#addPiece').onclick=()=>{addRow();estimate()}
+pieces.oninput=$('#drape').onchange=estimate
+inspect.onclick=async()=>{
+  if(identifying || !pad.sourceId || !enabled()) return
+  if(pieces.children.length && !confirm('重新识别将替换当前清单，继续吗？')) return
+  const ticket=++draftVersion, base=worker, token=key
+  const status=$('#inspectStatus')
+  identifying=true
+  status.textContent='正在识别单品…'
+  estimate()
+  async function post(path,body) {
+    const response=await fetch(base+'/api/'+path,{method:'POST',redirect:'error',
+      signal:AbortSignal.timeout(35000),headers:{'Content-Type':'application/json','X-Kie-Api-Key':token},
+      body:JSON.stringify(body)})
+    if(!response.ok) throw Error()
+    return response.json()
+  }
+  try {
+    const url=await outfitURL(pad.toDataURL('image/jpeg',.92),base,token,body=>post('upload',body))
+    if(ticket!==draftVersion) return
+    const {items}=await post('atelier/inspect',{imageUrl:url})
+    if(ticket!==draftVersion) return
+    if(!items.length) {status.textContent='未识别到衣服，可手动添加。';return}
+    pieces.textContent=''
+    for(const item of items) addRow(item.kind,item.label)
+    status.textContent='已识别 '+items.length+' 件，请核对类别和描述后勾选。'
+  } catch {
+    if(ticket===draftVersion) status.textContent='识别暂不可用，可手动添加或保留整套。'
+  } finally {
+    if(ticket===draftVersion) {identifying=false;estimate()}
+  }
+}
+async function extractBatch() {
+  const list=selectedPieces(), draft=pad.sourceId, data=pad.toDataURL('image/jpeg',.92)
+  if(!list.length || generate.disabled) return
+  const base=worker, token=key, spec=$('#spec').value.trim(), extra=$('#drape').checked && !!hanger
+  generating=add.disabled=generate.disabled=true
+  $('#desk').close()
+  let done=0, warnings=0
+  const failed=[]
+  try {
+    for(const {kind,label,row} of list) {
+      $('#extractTip').textContent='提取 '+(++done)+' / '+list.length
+      try {
+        const hash=await fingerprint(JSON.stringify(['split-v1',draft,kind,label,spec]))
+        const sourceId='a719c0d'+kindCodes.indexOf(kind)+hash.slice(8)
+        const existing=rack.querySelector('[data-cloud="'+sourceId+'"]')
+        let item=existing && items.get(existing)
+        if(!item) {
+          const target=kind==='set'?'Extract the complete outfit as one matching set, arranged vertically as worn. Include all visible clothing layers.':
+            'Isolate ONLY the '+targets[kind]+' ('+label+'). Exclude every other garment including overlapping layers. Reconstruct its hidden parts naturally.'
+          const prompt=target+' Front-facing catalog flat lay. Preserve exact silhouette, seams, fabric, sleeve and hem length, print and color. Show entire piece centered, waist or collar at top. No person, accessories, props, hanger, text or shadows. Transparent background. Reference notes: '+spec
+          const blob=await job('garment',[data],prompt,base,token,'garment-'+sourceId)
+          const image=await cutout(blob)
+          if(blob.unsaved) warnings++
+          item=items.get(rack.querySelector('[data-cloud="'+sourceId+'"]'))
+          if(!item) {
+            item={sourceId,image,kind,name:label||kinds[kind]}
+            hang(item,true)
+            if(!drag) rack.scrollLeft=0
+            if(!reduceMotion.matches) item.button.firstChild.animate([{opacity:0,rotate:'-4deg'},{opacity:1,rotate:'2deg'},{rotate:'0deg'}],550)
+          }
+        }
+        if(extra && !item.hanging && kind!=='set') {
+          try {if(!await hangingView(item,base,token)) warnings++}
+          catch {warnings++}
+        }
+      } catch { failed.push(row) }
+    }
+    const failures=failed.length
+    if(failures && !whole) {
+      for(const {row} of list) row.children[0].checked=failed.includes(row)
+      $('#inspectStatus').textContent='已勾选失败的 '+failures+' 件，可单独重试。'
+    } else if(!whole) $('#inspectStatus').textContent='已完成，可继续勾选其他单品。'
+    toast(failures?(done-failures)+' 件就绪 · '+failures+' 件失败，可重选失败项重试':
+      done+' 件已就绪'+(warnings?' · 部分细节或缓存未保存':''))
+  } finally {
+    generating=add.disabled=false
+    $('#extractTip').textContent='点击提取衣服'
+    estimate()
+  }
+}
+
 const pad = $('#pad'), pen = ctx(pad)
 let drawing=false, hasArt=false
 function clearPad() {
@@ -563,13 +765,13 @@ function clearPad() {
   pen.fillStyle='white'
   pen.fillRect(0,0,768,768)
   delete pad.sourceId
+  resetPieces()
   hasArt=false
   $('#file').value=''
 }
-clearPad()
 $('#clear').onclick=clearPad
 pad.onpointerdown=e=>{
-  delete pad.sourceId
+  if(pad.sourceId) return
   drawing=true
   pad.setPointerCapture(e.pointerId)
   pen.lineWidth=6
@@ -587,18 +789,30 @@ pad.onlostpointercapture=()=>drawing=false
 $('#file').onchange=async e=>{
   const file=e.target.files[0]
   if (!file) return
+  const ticket=++draftVersion
+  reading=true
+  identifying=false
+  estimate()
   $('#deskStatus').textContent='正在读取图片…'
   const url=URL.createObjectURL(file)
   try {
     const img=await decode(url)
     const sourceId=await fingerprint(await file.arrayBuffer())
+    if(ticket!==draftVersion) return
     const k=768/Math.max(img.width,img.height)
     clearPad()
     pad.sourceId=sourceId
+    estimate()
     pen.drawImage(img,(768-img.width*k)/2,(768-img.height*k)/2,img.width*k,img.height*k)
     hasArt=true
-    $('#deskStatus').textContent='参考图已就绪'
-  } catch { $('#deskStatus').textContent='无法读取图片，请换一张' }
+    $('#deskStatus').textContent=enabled()?'识别或提取会将照片通过约一小时有效的公开链接发给 Kie。':'本地演示 · 配置 KEY 后可识别和拆分单品'
+  } catch {
+    if(ticket===draftVersion) {
+      reading=false
+      estimate()
+      $('#deskStatus').textContent='无法读取图片，请换一张'
+    }
+  }
   finally { URL.revokeObjectURL(url) }
 }
 document.querySelectorAll('.close').forEach(b=>b.onclick=()=>b.parentNode.close())
@@ -607,7 +821,8 @@ add.onclick=e=>{
   if(e?.detail) return
   cancelRail()
   if(!worn) return toast('正在准备工作室')
-  $('#drape').disabled=!enabled()||!hanger
+  $('#drape').disabled=whole||!enabled()||!hanger
+  estimate()
   $('#desk').showModal()
 }
 function menu(open) {
@@ -645,7 +860,7 @@ $('#apply').onclick=()=>{
   displayed=null
   results.clear()
   preview()
-  if(enabled()) feedback('开始 AI 试穿 ↗',()=>renderAI())
+  if(enabled() && dressed) feedback('开始 AI 试穿 ↗',()=>renderAI())
   toast(key && worker?'设置已保存':'本地演示模式')
 }
 $('#endpoint').oninput=e=>e.target.setCustomValidity('')
@@ -724,6 +939,11 @@ const enabled=()=>!!(key && worker)
 const poseText=['facing camera standing straight','body turned 45 degrees, looking back over the shoulder toward the camera','walking forward mid-stride, relaxed arms','relaxed stance with both hands in existing trouser pockets, never add pockets','lean gently against a nearby vertical support with folded arms, legs crossed','one hand on hip and opposite arm relaxed']
 const roomText=['warm limestone studio with right-side window blinds, soft afternoon sunlight across plaster and pale stone floor','minimal modern art gallery with a rust-red abstract painting','backstage studio with dark curtains and practical lights']
 function pattern(item) {
+  if(item.layers) return 'Dress the same person in ALL these pieces simultaneously: '+item.layers.map((piece,i)=>'image '+(i+2)+' = '+targets[piece.kind]).join(', ')+'. Layer outerwear over the top. Match each cut, sleeve length, waistband, fabric and hem independently. Keep any unspecified base clothing. No extra layers.'
+  if(item.kind==='set') return 'Wear every piece from image 2 together, matching the complete ensemble.'
+  if(lower(item)) return 'Replace only the lower garment. Match waistband, rise, width and hem length exactly. Leave upper clothing unchanged.'
+  if(item.kind==='dress') return 'Replace top and bottom with this single one-piece garment, preserving sleeve and hem lengths.'
+
   const cut=item.sourceId?.startsWith('atelier-top-') || item.sourceId==='atelier-collection-v2-5'
     ? 'This is a SHORT SLEEVE T-shirt. Cuffs end at mid upper arm above both elbows. Both elbows and forearms must remain bare. No three-quarter or long sleeves, no rolled cuffs.'
     : 'Read the sleeve endpoints in image 2 relative to shoulder, elbow and wrist. Reproduce the same length precisely, including sleeveless designs.'
@@ -937,7 +1157,7 @@ function currentLook() {
 function preview(sceneOnly=false) {
   version++
   stopScan()
-  fit=results.get(worn)?.image
+  fit=dressed?results.get(worn)?.image:null
   if(fit) displayed={image:fit,item:worn}
   shot=shooting && results.get(currentLook())?.shots.get(pose+'-'+room)
   feedback(shot?'AI 成片':!shooting && enabled() && fit?'AI 试穿完成':'',null,true)
@@ -992,7 +1212,7 @@ async function renderAI(studioShot=false,force=false) {
     if(!record.image || (force && !studioShot)) {
       if(record.started && record.pending.has('fit')) beginScan(record)
       const image=await cached(record,'fit',()=>make('fitting',
-        [jpeg(model),jpeg(item.image)],preserve+' '+stance+' '+pattern(item)+' Replace the corresponding clothing only. Keep the exact front pose and remaining clothes from image 1. Realistic drape and occlusion. Center the model on transparent background.',parts,force && !studioShot).finally(()=>{record.started=0}))
+        [jpeg(model),...clothingRefs(item,model)],preserve+' '+stance+' '+pattern(item)+' Replace only the referenced clothing. Keep the exact front pose and remaining clothes from image 1. Realistic drape and occlusion. Center the model on transparent background.',parts,force && !studioShot).finally(()=>{record.started=0}))
       if(record.image!==image) record.shots.clear()
       record.image=image
       reused=image.hit
@@ -1006,9 +1226,9 @@ async function renderAI(studioShot=false,force=false) {
         const reference=record.image
         const direction=item===baseLook
           ? 'Photograph the exact adult in the references, keeping the same face, hair, proportions, entire outfit and footwear. Full-length portrait, head and feet in frame, no text.'
-          : preserve+' '+pattern(item)+' Image 3 is the approved dressed model. Retain the entire outfit and identity from it.'
+          : preserve+' '+pattern(item)+' Image '+(2+(item.layers?.length||1))+' is the approved dressed model. Retain the entire outfit and identity from it.'
         const image=await cached(record,id+reference.revision,()=>make('studio',
-          [jpeg(model),jpeg(item.image||model),jpeg(reference)],direction+' Change only pose, setting and lighting: '+setting+'. 50mm lens, natural contact shadow, premium studio lighting.',[...parts,id,reference.revision],force))
+          [jpeg(model),...clothingRefs(item,model),jpeg(reference)],direction+' Change only pose, setting and lighting: '+setting+'. 50mm lens, natural contact shadow, premium studio lighting.',[...parts,id,reference.revision],force))
         if(reference!==record.image) return
         record.shots.set(id,image)
         reused=image.hit
@@ -1039,7 +1259,7 @@ function switchPerson(img,generated=false) {
   $('#identity').textContent=img===original?'默认 · AI 写实模特':generated?'AI 全身模特 · 本次会话':'已选择真人照片 · 本次会话'
   $('#modelDialog').close()
   preview()
-  if(enabled()) feedback('确认上传并试穿 ↗',()=>renderAI())
+  if(enabled() && dressed) feedback('确认上传并试穿 ↗',()=>renderAI())
 }
 $('#modelBtn').onclick=()=>worn?$('#modelDialog').showModal():toast('正在准备工作室')
 $('#resetModel').onclick=()=>original && switchPerson(original)
@@ -1204,7 +1424,12 @@ async function job(mode,images,prompt,base,token,cacheId,force=false,onMiss=()=>
     }
     onMiss(!!taskId)
     if(!taskId) {
-      const imageUrls=await Promise.all(images.map(async dataUrl=>(await api('upload',{dataUrl})).url))
+      const imageUrls=await Promise.all(images.map(async dataUrl=>{
+        if(mode==='garment' && cacheId?.startsWith('garment-a719c0d')) {
+          return outfitURL(dataUrl,base,token,body=>api('upload',body))
+        }
+        return (await api('upload',{dataUrl})).url
+      }))
       const created=await api('atelier/create',{mode,imageUrls,prompt,cacheId})
       taskId=created.taskId
       if(!taskId) fail('未收到任务编号')
@@ -1242,7 +1467,8 @@ async function job(mode,images,prompt,base,token,cacheId,force=false,onMiss=()=>
 }
 // Separate display-only drape. Restoring a wardrobe never starts a paid job.
 function restoreItem(image,sourceId) {
-  const item={image,sourceId,name:'Studio / '+sourceId.slice(0,6)}
+  const kind=restoredKind(sourceId)
+  const item={image,sourceId,kind,name:kind?kinds[kind]:'Studio / '+sourceId.slice(0,6)}
   hang(item,true)
   fetch(worker+'/api/atelier/cache?cache=hanging-'+sourceId,{
     headers:{'X-Kie-Api-Key':key},redirect:'error',signal:AbortSignal.timeout(20000)
@@ -1253,15 +1479,17 @@ function restoreItem(image,sourceId) {
   }).catch(()=>{})
 }
 async function hangingView(item,base,token) {
-  const prompt='Image 1 is the exact garment. Photograph it hanging naturally on the invisible support of the wire hanger in image 2. Keep neckline, fabric grain, seams, color, actual sleeve length and hem. Realistic shoulder tension, gravity folds, sleeves down. Camera straight on, soft daylight from the right. Single entire garment centered, collar at top. Transparent background, absolutely no hanger, wire, hook, shadow, human, rack or text visible.'
+  const prompt='Image 1 is the exact garment. '+(lower(item)?'Suspend it by the waistband from invisible clips.':'Photograph it hanging naturally on the invisible support of the wire hanger in image 2.')+' Keep neckline, fabric grain, seams, color, actual sleeve length and hem. Realistic shoulder tension, gravity folds, sleeves down. Camera straight on, soft daylight from the right. Single entire garment centered, collar at top. Transparent background, absolutely no hanger, wire, hook, shadow, human, rack or text visible.'
   const blob=await job('hanging',[jpeg(item.image),jpeg(hanger)],prompt,base,token,'hanging-'+item.sourceId)
   item.hanging=await cutout(blob)
   item.refresh()
   return !blob.unsaved
 }
 let generating=false
+clearPad()
 $('#generate').onclick=async()=>{
-  if(generating) return
+  if(generating || identifying) return
+  if(enabled() && pad.sourceId) return extractBatch()
   const drape=$('#drape').checked && enabled() && !!hanger
   const base=worker,token=key
   generating=true
@@ -1398,7 +1626,7 @@ function studio(on) {
   $('#rail').inert=on
   main.classList.toggle('shoot',on)
   preview()
-  if(!on && enabled() && results.get(worn)?.pending.has('fit')) renderAI()
+  if(!on && dressed && enabled() && results.get(worn)?.pending.has('fit')) renderAI()
 }
 $('#shoot').onclick=()=>worn && studio(true)
 $('#back').onclick=()=>studio(false)
@@ -1500,7 +1728,7 @@ Promise.all([optional('sunroom.png'),optional('muse.png'),optional('collection.p
   collection.forEach(([name,x,y,w,h,span,fitWidth,weight],i)=>{
     const image=sheet?canvas(w,h):sample(['#c6ad94','#eee9dc','#59543a','#baa78e','#393837','#b57f76'][i])
     if(sheet) ctx(image).drawImage(sheet,x,y,w,h,0,0,w,h)
-    const item={sourceId:sheet?'atelier-collection-v2-'+i:null,name,image,span,fitWidth,weight}
+    const item={kind:[1,5].includes(i)?'top':'outer',sourceId:sheet?'atelier-collection-v2-'+i:null,name,image,span,fitWidth,weight}
     if(i===2) worn=item
     hang(item)
   })
