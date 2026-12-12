@@ -22,11 +22,81 @@ const svg = (w,h,content) => decode('data:image/svg+xml;charset=utf-8,' + encode
   `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">${content}</svg>`))
 const scenes = ['limestone','gallery','backstage']
 const poses = ['front','turn','walk']
-const rooms = [
-  '<path fill="#ded9ce" d="M0 0H1200V800H0z"/><path fill="#faf8ef" opacity=".64" d="M0 0H570L250 800H0zM615 0H780L460 800H295z"/>',
-  '<path fill="#f8f7f3" d="M0 0H1200V800H0z"/><path fill="#cccac5" d="M0 0H490V640L0 800z"/><path fill="#aa462b" d="M710 210h132v270H710z"/>',
-  '<path fill="#b6b3ae" d="M0 0H1200V800H0z"/><path fill="#454445" d="M0 120H475V660H0zM725 120H1200V660H725z"/><path stroke="#fff" stroke-width="6" d="M460 140V640M740 140V640"/>'
-].map(room => svg(1200,800,room + '<path fill="#fff" opacity=".28" d="M0 640H1200V800H0z"/>'))
+// Layer 0 uses normalized coordinates so the side walls survive portrait crops.
+// Bake the light and plaster grain once. Switching needs only one texture blit.
+const roomNames=['石灰岩','展厅','后台']
+let fittingRoom=0
+function plaster() {
+  const tile=canvas(192,192), c=ctx(tile)
+  const pixels=c.createImageData(tile.width,tile.height)
+  let seed=4104
+  for(let i=0;i<pixels.data.length;i+=4) {
+    seed=(Math.imul(seed,1664525)+1013904223)>>>0
+    const tone=seed>>>31?255:0
+    pixels.data[i]=pixels.data[i+1]=pixels.data[i+2]=tone
+    pixels.data[i+3]=2+((seed>>>23)&7)
+  }
+  c.putImageData(pixels,0,0)
+  return tile
+}
+function studioWall(index,grain) {
+  const surface=canvas(1024,1280), c=ctx(surface)
+  const {width:w,height:h}=surface
+  function wash(gradient,stops) {
+    for(const [at,color] of stops) gradient.addColorStop(at,color)
+    c.fillStyle=gradient
+    c.fillRect(0,0,w,h)
+  }
+  function light(x,y,rx,ry,color) {
+    c.save()
+    c.translate(x*w,y*h)
+    c.scale(rx*w,ry*h)
+    const g=c.createRadialGradient(0,0,0,0,0,1)
+    g.addColorStop(0,color)
+    g.addColorStop(1,color.slice(0,7)+'00')
+    c.fillStyle=g
+    c.fillRect(-1,-1,2,2)
+    c.restore()
+  }
+  const palettes=[
+    ['#edeae3','#dcd7cd','#cfc8bd','#eae6dd'],
+    ['#f3f3ef','#e5e5e1','#cecfca','#f1f0eb'],
+    ['#e4e2de','#c4c1be','#b2afac','#dfdcd6']
+  ]
+  const [top,wall,cove,floor]=palettes[index]
+  wash(c.createLinearGradient(0,0,0,h),[
+    [0,top],[.34,wall],[.63,wall],[.718,cove],[.79,floor],[1,top]
+  ])
+  if(index===0) {
+    // Warm cyclorama, diffuse light from a tall softbox and a curved return.
+    light(.26,.36,.68,.51,'#fffdf3d6')
+    light(1.09,.51,.43,.46,'#75685242')
+    light(.54,.69,.46,.17,'#fff9e94a')
+  } else if(index===1) {
+    // Offset gallery reveals with reflected daylight at the inner edges.
+    wash(c.createLinearGradient(0,0,w,0),[
+      [0,'#71737236'],[.115,'#73736b12'],[.116,'#696a5e36'],
+      [.15,'#ffffff10'],[.81,'#ffffff10'],[.88,'#75767026'],
+      [.881,'#ffffff5c'],[1,'#ffffff0a']
+    ])
+    light(.48,.38,.51,.48,'#ffffffdc')
+  } else {
+    light(.5,.36,.45,.48,'#fffdf4cb')
+    for(const x of [.035,.095,.905,.965]) {
+      light(x,.46,.048,.38,'#423b3728')
+      light(x+.024,.46,.022,.38,'#ffefe224')
+    }
+  }
+  light(.32,.79,.55,.095,'#fffdf467')
+  wash(c.createLinearGradient(0,0,0,h),[
+    [0,'#faf9f4a8'],[.25,'#faf9f400'],[.66,'#faf9f400'],[.88,'#f5f4efcc'],[1,'#f5f4ef']
+  ])
+  c.fillStyle=c.createPattern(grain,'repeat')
+  c.fillRect(0,0,w,h)
+  return surface
+}
+const grain=plaster()
+const rooms=scenes.map((_,i)=>studioWall(i,grain))
 // All poses share the same head, torso and floor origin (120, 500).
 const models = poses.map((_,i) => svg(240,510,`
 <ellipse cx="120" cy="497" rx="103" ry="10" fill="#292119" opacity=".16"/>
@@ -58,10 +128,26 @@ function sample(color, art) {
 }
 let pose = 0, room = 0, worn, magnetic = false, shooting = false
 let anchor, scale
-const layers = ['#scene','#person','#look'].map(s=>$(s))
-function background(c,w,h) {
-  const k = Math.max(w/1200,h/800)
-  c.drawImage(rooms[room],(w-1200*k)/2,(h-800*k)*.8,1200*k,800*k)
+const layers = [$('#person'),$('#look')]
+const scene=$('#scene')
+function background(c,w,h,index=room) {
+  c.drawImage(rooms[index],0,0,w,h)
+}
+let renderedRoom=-1
+function paintBackground() {
+  const w=main.clientWidth,h=main.clientHeight
+  const d=Math.min(devicePixelRatio,2)
+  const index=shooting?room:fittingRoom
+  if(renderedRoom===index && scene.width===Math.round(w*d) && scene.height===Math.round(h*d)) return
+  if(scene.width!==Math.round(w*d)) scene.width=Math.round(w*d)
+  if(scene.height!==Math.round(h*d)) scene.height=Math.round(h*d)
+  background(ctx(scene),scene.width,scene.height,index)
+  renderedRoom=index
+}
+$('#backdrop').onclick=()=>{
+  fittingRoom=(fittingRoom+1)%rooms.length
+  $('#backdrop').textContent='背景 · '+roomNames[fittingRoom]
+  paintBackground()
 }
 function figure(c,x,y,k,clothes) {
   c.save()
@@ -98,12 +184,30 @@ function figure(c,x,y,k,clothes) {
   }
   c.restore()
 }
-function paint() {
+function paint(sceneOnly=false) {
   const w = main.clientWidth, h = main.clientHeight
   const floor = $('aside').offsetTop-14
   scale = Math.min((floor - (shooting ? (90+h*.128) : rack.parentElement.offsetTop+rack.offsetHeight+12))/510,w/260)
   scale = Math.max(.25,scale)
   anchor = {x:w/2,y:floor-421*scale}
+  paintBackground()
+  // Keep the foreground buffers intact behind an opaque, finished photograph.
+  const print=$('#capture')
+  print.hidden=!shot
+  for(const layer of layers) layer.hidden=!!shot
+  if(shot) {
+    const height=Math.min(510*scale,w*1.46)
+    const width=height*shot.width/shot.height
+    if(print.width!==shot.width || print.height!==shot.height) {
+      print.width=shot.width
+      print.height=shot.height
+    }
+    const c=ctx(print)
+    c.clearRect(0,0,print.width,print.height)
+    c.drawImage(shot,0,0)
+    Object.assign(print.style,{width:width+'px',height:height+'px',left:(w-width)/2+'px',top:floor-height+'px'})
+  }
+  if(sceneOnly===true) return
   layers.forEach((layer,i)=>{
     const d = Math.min(devicePixelRatio,2)
     if(layer.width!==Math.round(w*d)) layer.width=Math.round(w*d)
@@ -113,19 +217,8 @@ function paint() {
     c.clearRect(0,0,layer.width,layer.height)
     c.save()
     c.scale(d,d)
-    if (shot) {
-      if(!i) {
-        background(c,w,h)
-        const height=Math.min(510*scale,w*1.46)
-        const width=height*shot.width/shot.height
-        c.drawImage(shot,(w-width)/2,floor-height,width,height)
-      }
-      c.restore()
-      return
-    }
-    if (!i) background(c,w,h)
-    else figure(c,w/2,floor,scale,i===2)
-    if (i===2 && magnetic) {
+    figure(c,w/2,floor,scale,i===1)
+    if (i===1 && magnetic) {
       c.translate(anchor.x-100*scale,anchor.y)
       c.scale(scale,scale)
       c.setLineDash([9,6])
@@ -257,6 +350,15 @@ function cancelRail() {
 window.addEventListener('blur',cancelRail)
 window.addEventListener('resize',cancelRail)
 
+// Prepare the shared rail asset once. Keep it out of garment exports and AI inputs.
+let hanger
+async function loadHanger() {
+  const photo=await decode('hanger.jpg')
+  const crop=canvas(1296,656)
+  ctx(crop).drawImage(photo,120,440,1296,656,0,0,1296,656)
+  hanger=whiteMatte(crop)
+}
+
 function hang(item, first=false) {
   const b = document.createElement('button')
   item.button=b
@@ -268,9 +370,16 @@ function hang(item, first=false) {
   function refresh() {
     const c = ctx(thumb)
     c.clearRect(0,0,240,320)
-    c.strokeStyle='#393530'
-    c.lineWidth=4
-    c.stroke(new Path2D('M107 25 C107 0 147 7 128 32 L120 42 V52 L39 87 H201 L120 52'))
+    if(hanger) {
+      c.imageSmoothingQuality='high'
+      c.drawImage(hanger,0,0,1296,256,25,13,190,50)
+      c.drawImage(hanger,0,256,1296,400,25,63,190,59)
+    } else {
+      // Keep the rail usable if the photo fails to load.
+      c.strokeStyle='#393530'
+      c.lineWidth=4
+      c.stroke(new Path2D('M107 25 C107 0 147 7 128 32 L120 42 V52 L39 87 H201 L120 52'))
+    }
     c.drawImage(item.image,0,69,240,240)
     if(item.sourceId) b.dataset.cloud=item.sourceId
     b.disabled = !!item.pending
@@ -475,13 +584,13 @@ function updateSave() {
   save.disabled=false
   save.textContent=enabled() && !shot?'AI 棚拍 ↗':'导出 PNG ↓'
 }
-function preview() {
+function preview(sceneOnly=false) {
   version++
   fit=results.get(worn)?.image
   shot=shooting && results.get(worn)?.shots.get(pose+'-'+room)
   feedback(shot?'AI 成片':enabled()?(fit?'AI 试穿完成':'下拉或轻点试穿'):'本地演示 · 下拉或轻点试穿')
   updateSave()
-  paint()
+  paint(sceneOnly)
 }
 function cached(record,id,run) {
   if (!record.pending.has(id)) {
@@ -714,7 +823,7 @@ function controls(id,labels,change) {
       box.querySelector('.active').classList.remove('active')
       b.classList.add('active')
       change(i)
-      preview()
+      preview(id==='#scenes')
       if(!enabled() && pose) feedback("姿势变化需 AI 棚拍")
       if(!shot && enabled()) feedback('已选参数 · 点 AI 棚拍生成')
     }
@@ -722,7 +831,7 @@ function controls(id,labels,change) {
   })
 }
 controls('#poses',['正面','侧转','行走'],i=>pose=i)
-controls('#scenes',['石灰岩','展厅','后台'],i=>room=i)
+controls('#scenes',roomNames,i=>room=i)
 function studio(on) {
   cancelRail()
   shooting=on
@@ -778,11 +887,10 @@ save.onclick=()=>{
     setTimeout(()=>URL.revokeObjectURL(a.href),30000)
   },'image/png')
 }
-Promise.all([...rooms,...models,decode('model.png').catch(()=>null)]).then(images=>{
+Promise.all([loadHanger().catch(()=>null),...models,decode('model.png').catch(()=>null)]).then(([_,...images])=>{
   original=person=images.pop()
   if(person) person.layer=whiteMatte(person)
-  rooms.splice(0,3,...images.slice(0,3))
-  models.splice(0,3,...images.slice(3))
+  models.splice(0,3,...images)
   const colors=['#ad442a','#eee9dc','#33373b','#596956','#b59977','#53667a','#763e49']
   const names=['Terra','Chalk','Ink','Olive','Sand','Slate','Wine']
   colors.forEach((color,i)=>{
