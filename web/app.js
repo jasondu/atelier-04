@@ -169,17 +169,28 @@ function groundLayer(image) {
   m.drawImage(image,0,0,w,500)
   const pixels=m.getImageData(0,0,w,500).data
   const bottom=new Uint16Array(w)
-  let floor=0
-  // Ignore translucent halos and isolated specks below the toes.
-  for(let y=499;y>=0;y--) {
+  // Require a solid run on three adjacent rows to reject stray matte pixels.
+  function edge(start,step) {
+    let rows=0
+    for(let y=start;y>=0 && y<500;y+=step) {
+      let run=0
+      for(let x=0;x<w;x++) {
+        run=pixels[(y*w+x)*4+3]>=150?run+1:0
+        if(run>=3) break
+      }
+      rows=run>=3?rows+1:0
+      if(rows===3) return y-2*step
+    }
+    return -1
+  }
+  const crown=edge(0,1), floor=edge(499,-1)+1
+  for(let y=floor-1;y>=Math.max(0,floor-25);y--) {
     let run=0
     for(let x=0;x<w;x++) {
       run=pixels[(y*w+x)*4+3]>=150?run+1:0
       if(run<3) continue
       for(let i=x-2;i<=x;i++) if(!bottom[i]) bottom[i]=y+1
-      if(!floor) floor=y+1
     }
-    if(floor && y<floor-24) break
   }
   const feet=[]
   let left=-1, right=-1
@@ -242,9 +253,21 @@ function groundLayer(image) {
     patch(foot.x-3,foot.y-4,foot.span,9,.29)
     patch(foot.x,foot.y-1,foot.span*.68,3.4,.55)
   }
-  const result={width:w,offset,shadow}
+  const height=valid && crown>=0 && floor-crown>=250 ? floor-crown : 0
+  const result={width:w,offset,shadow,height}
   grounding.set(image,result)
   return result
+}
+// Scale around the soles, always relative to the original person, never the last outfit.
+function drawPerson(c,image,withShadow) {
+  const {width,offset,shadow,height}=groundLayer(image)
+  const baseline=groundLayer(person.layer).height
+  const ratio=height && baseline ? baseline/height : 1
+  c.save()
+  c.scale(ratio,ratio)
+  if(withShadow) c.drawImage(shadow,-280,-74)
+  c.drawImage(image,-width/2,-500+offset,width,500)
+  c.restore()
 }
 function figure(c,x,y,k,clothes) {
   c.save()
@@ -253,9 +276,7 @@ function figure(c,x,y,k,clothes) {
   if (person) {
     const layer=fit || displayed?.image || person.layer
     if (!clothes) {
-      const {width,offset,shadow}=groundLayer(layer)
-      c.drawImage(shadow,-280,-74)
-      c.drawImage(layer,-width/2,-500+offset,width,500)
+      drawPerson(c,layer,true)
     } else if (!enabled() && dressed) {
       c.shadowColor='#23180f38'
       c.shadowBlur=4*k
@@ -351,7 +372,7 @@ function fittingInput(model,item,previous) {
      before.some(old=>!retained.includes(old) && old.kind!==edit.kind && !(lower(old)&&lower(edit)))) {
     return {
       refs:[jpeg(model),...clothingRefs(item,model)],
-      prompt:preserve+' '+stance+' '+pattern(item)+' Replace only the referenced clothing. Keep the exact front pose and remaining clothes from image 1. Realistic drape and occlusion. Center the model on transparent background.'
+      prompt:preserve+' '+fitStance+' '+pattern(item)+' Replace only the referenced clothing. Keep the exact front pose and remaining clothes from image 1. Realistic drape and occlusion. Center the model on transparent background.'
     }
   }
   const change=lower(edit)
@@ -364,7 +385,7 @@ function fittingInput(model,item,previous) {
   const locks=retained.map((piece,i)=>'Image '+(i+3)+' = unchanged '+targets[piece.kind]).join('. ')
   return {
     refs:[jpeg(previous.image),jpeg(edit.image),...retained.map(piece=>jpeg(piece.image))],
-    prompt:'Edit the approved dressed person in image 1, not a new look. Image 2 is the only NEW garment: '+targets[edit.kind]+'. '+change+' '+locks+'. These references are for preservation only. Keep each of them on the person, same color, pattern, cut and texture. Never revert to default clothes. Lock face, hair, body proportions, hands, pose, framing and lighting from image 1. Match image 2 exactly including sleeve length and seams. Adjust folds only at garment boundaries. '+stance+' Full body, transparent background, no floor, props or text.'
+    prompt:'Edit the approved dressed person in image 1, not a new look. Image 2 is the only NEW garment: '+targets[edit.kind]+'. '+change+' '+locks+'. These references are for preservation only. Keep each of them on the person, same color, pattern, cut and texture. Never revert to default clothes. Lock face, hair, body proportions, hands, pose, framing and lighting from image 1. Match image 2 exactly including sleeve length and seams. Adjust folds only at garment boundaries. '+fitStance+' Full body, transparent background, no floor, props or text.'
   }
 }
 function clothingRefs(item,model) {
@@ -1256,6 +1277,7 @@ function pattern(item) {
   return cut+' Image 2 controls the pattern even if other references disagree. Lock neckline depth and shape, shoulder seams, sleeve opening, hem position, fit and fabric weave, weight and finish. Only natural folds and perspective may change. Do not tuck or restyle the garment.'
 }
 const stance='Both feet firmly planted on the same level ground, natural weight bearing through heels and forefeet, relaxed toes, no tiptoeing or floating. Keep the supporting surface invisible and omit baked-in shadows.'
+const fitStance=stance+' Match image 1 exactly in camera distance, framing, crown and sole positions, head-to-body ratio, shoulder width and leg length. Never lengthen or shorten the body to fit a garment.'
 const preserve='Single photorealistic full-length fashion photo, head and feet entirely visible with margins. Image 1 is the immutable adult model identity: match facial features, hair, skin tone, body proportions, hands and footwear or bare feet. Soft window light from camera right. Image 2 is the exact garment: preserve cut, seams, pattern, graphics, color, texture and length. No added accessories, captions, other people or collage.'
 function jpeg(img) {
   const k=Math.min(1,1600/Math.max(img.width,img.height))
@@ -1319,10 +1341,11 @@ function beginScan(record) {
   const state=scan={frame:0,last:-100,percent:0}
   feedback('✦  Generating Try-On')
   const image=displayed?.image||person.layer
-  const {width,offset}=groundLayer(image)
   const mask=canvas(600,1080), m=ctx(mask)
   m.scale(2,2)
-  m.drawImage(image,150-width/2,-45+offset,width,500)
+  m.translate(150,455)
+  drawPerson(m,image,false)
+  m.translate(-150,-455)
   // Precompute a narrow rim once. Fade it before the mask boundaries.
   const rim=canvas(600,1080), edge=ctx(rim)
   edge.shadowColor='#e3f7ff'
