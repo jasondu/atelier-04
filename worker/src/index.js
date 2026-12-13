@@ -50,30 +50,24 @@ async function inspectOutfit(body,owner,env,origin) {
     {inline_data:{mime_type:metadata?.type||'image/jpeg',data:btoa(binary)}},{text:prompt}
   ]}]})
   let response,data,code,chunks
-  const failures=[]
-  for(const model of ['gemini-3-5-flash','gemini-3-7-flash']) {
+  try {
+    response=await fetch('https://api.kie.ai/gemini/v1/models/gemini-4-hydrogen:streamGenerateContent',{
+      method:'POST',redirect:'manual',signal,body:bodyText,
+      headers:{Authorization:'Bearer '+owner,'Content-Type':'application/json',Accept:'*/*'}
+    })
+    const raw=await response.text()
     try {
-      response=await fetch('https://api.kie.ai/gemini/v1/models/'+model+':streamGenerateContent',{
-        method:'POST',redirect:'manual',signal,body:bodyText,
-        headers:{Authorization:'Bearer '+owner,'Content-Type':'application/json',Accept:'*/*'}
-      })
-      const raw=await response.text()
-      try {
-        const payload=/^data:/m.test(raw)
-          ? raw.split(/\r?\n/).filter(line=>line.startsWith('data:')).map(line=>line.slice(5).trim())
-            .filter(line=>line && line!=='[DONE]').map(line=>JSON.parse(line))
-          : JSON.parse(raw)
-        chunks=Array.isArray(payload)?payload:[payload]
-      } catch {chunks=[]}
-      data=chunks.find(c=>c?.error || Number(c?.code)>=400)||chunks[0]
-      code=response.ok?(Number(data?.error?.code||data?.code)||response.status):response.status
-      if(code!==500 && code!==503) break
-      failures.push(code)
-    } catch(e) {
-      return json({error:signal.aborted?'识别超时':'识别服务连接失败'},502)
-    }
+      const payload=/^data:/m.test(raw)
+        ? raw.split(/\r?\n/).filter(line=>line.startsWith('data:')).map(line=>line.slice(5).trim())
+          .filter(line=>line && line!=='[DONE]').map(line=>JSON.parse(line))
+        : JSON.parse(raw)
+      chunks=Array.isArray(payload)?payload:[payload]
+    } catch {chunks=[]}
+    data=chunks.find(c=>c?.error || Number(c?.code)>=400)||chunks[0]
+    code=response.ok?(Number(data?.error?.code||data?.code)||response.status):response.status
+  } catch(e) {
+    return json({error:signal.aborted?'识别超时':'识别服务连接失败'},502)
   }
-  if(failures.length===2) return json({error:'Kie '+code+' 两路识别服务暂不可用'},502)
   if(!data && code!==503) return json({error:'Kie '+response.status+' 非标准响应'},502)
   if(!response.ok || code>=400 || data?.error) {
     const reason={401:'密钥验证失败',402:'额度不足',403:'没有模型权限',404:'识别接口不可用',408:'识别超时',429:'请求限流',455:'服务维护中',503:'识别服务暂不可用',505:'功能未启用'}[code]
