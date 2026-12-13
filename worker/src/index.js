@@ -55,7 +55,7 @@ async function inspectOutfit(body,owner,env,origin) {
     try {
       response=await fetch('https://api.kie.ai/gemini/v1/models/'+model+':streamGenerateContent',{
         method:'POST',redirect:'manual',signal,body:bodyText,
-        headers:{Authorization:'Bearer '+owner,'Content-Type':'application/json',Accept:'text/event-stream'}
+        headers:{Authorization:'Bearer '+owner,'Content-Type':'application/json',Accept:'*/*'}
       })
       const raw=await response.text()
       try {
