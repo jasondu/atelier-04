@@ -94,9 +94,9 @@ async function route(request, env, ctx) {
   const url = new URL(request.url)
   const path = url.pathname
   const get = request.method === 'GET'
-  if (get && /^\/image\/[a-f0-9-]{36}$/.test(path)) {
+  if ((get || request.method==='HEAD') && /^\/image\/[a-f0-9-]{36}$/.test(path)) {
     const { value, metadata } = await env.IMAGES.getWithMetadata(path, 'arrayBuffer')
-    return value ? new Response(value, { headers: { 'Content-Type': metadata.type } }) : new Response(null, { status: 404 })
+    return value ? new Response(request.method==='HEAD'?null:value, { headers: { 'Content-Type': metadata.type, 'Content-Length': String(value.byteLength) } }) : new Response(null, { status: 404 })
   }
 
   // Private results never share the public /image/ namespace or the fallback key.
@@ -291,7 +291,7 @@ export default {
     headers.set('Access-Control-Allow-Origin', env.SITE_ORIGIN)
     headers.set('Access-Control-Expose-Headers','X-Atelier-Version, X-Atelier-Storage, X-Atelier-Result-Ms')
     headers.set('Access-Control-Allow-Headers', 'Content-Type, X-Kie-Api-Key')
-    headers.set('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
+    headers.set('Access-Control-Allow-Methods', 'GET, HEAD, POST, OPTIONS')
     headers.set('X-Content-Type-Options', 'nosniff')
     headers.set('Cache-Control', 'no-store')
     return response
