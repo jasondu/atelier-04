@@ -1370,7 +1370,7 @@ let original, person, fit, shot, version=0
 const results=new Map()
 const progress=$('#progress'), save=$('#save')
 const enabled=()=>!!(key && worker)
-const poseText=['facing camera standing straight','body turned 45 degrees, looking back over the shoulder toward the camera','walking forward mid-stride, relaxed arms','relaxed stance with both hands in existing trouser pockets, never add pockets','lean gently against a nearby vertical support with folded arms, legs crossed','one hand on hip and opposite arm relaxed']
+const poseText=['facing camera standing straight','body turned 45 degrees, looking back over the shoulder toward the camera','walking forward mid-stride, relaxed arms','relaxed stance with both hands in existing pockets, never add pockets','lean gently against a nearby vertical support with folded arms, legs crossed','one hand on hip and opposite arm relaxed']
 const roomText=['warm limestone studio with right-side window blinds, soft afternoon sunlight across plaster and pale stone floor','minimal modern art gallery with a rust-red abstract painting','backstage studio with dark curtains and practical lights']
 function pattern(item) {
   if(item.layers) return 'Dress the same person in ALL these pieces simultaneously: '+item.layers.map((piece,i)=>'image '+(i+2)+' = '+targets[piece.kind]).join(', ')+'. Layer outerwear over the top. Match each cut, sleeve length, waistband, fabric and hem independently. Keep any unspecified base clothing. No extra layers.'
@@ -1716,7 +1716,7 @@ $('#classic').onclick=async()=>{
   switchPerson(classic)
   $('#identity').textContent='经典模特 · 可复用旧版试穿'
 }
-const modelPrompt=`Use this single adult portrait as identity reference. Create one photorealistic full-length fitting model, preserving exact facial features, age, skin tone, hair and distinctive physical features. Infer missing anatomy naturally. Replace the original pose and outfit, correcting selfie distortion. Dress in a plain fitted taupe crew-neck T-shirt and straight light beige jeans. Neutral expression facing camera, upright relaxed symmetric stance, arms slightly away from torso, fingers visible, bare feet flat slightly apart. Entire crown to soles visible with small margins, centered, level 70mm camera, diffuse daylight from right. No props or lettering.`
+const modelPrompt=`Use this single adult portrait as identity reference. Create one photorealistic full-length fitting model, preserving exact facial features, age, skin tone, hair and distinctive physical features. Infer missing anatomy naturally. Replace the original pose and outfit, correcting selfie distortion. Dress in a plain fitted taupe crew-neck T-shirt and high-waisted ivory denim shorts with a clean straight hem on the upper thigh, about two finger widths above the relaxed fingertips. Tailored fit with full coverage, short visible inseam, straight leg openings, front pockets and a button waist. Tuck in the tee. Keep legs bare. Neutral expression facing camera, upright relaxed symmetric stance, arms slightly away from torso, fingers visible, bare feet flat slightly apart. Entire crown to soles visible with small margins, centered, level 70mm camera, diffuse daylight from right. No props or lettering.`
 const modelDialog=$('#modelDialog'), modelStatus=$('#modelStatus'), makeModel=$('#makeModel')
 const measurements=$('#measurements'), modelHeight=$('#modelHeight'), modelWeight=$('#modelWeight')
 function showMeasurements() {
@@ -1774,7 +1774,7 @@ makeModel.onclick=async()=>{
   measurements.disabled=makeModel.disabled=true
   modelStatus.textContent='正在查找已生成的模特…'
   try {
-    const id='model-'+await fingerprint('portrait-v2:'+height+':'+weight+':'+current.data)
+    const id='model-'+await fingerprint('portrait-shorts-v3:'+height+':'+weight+':'+current.data)
     if(!active()) return
     const progress=text=>{if(active()) modelStatus.textContent=text}
     const blob=await job('model',[current.data],prompt,worker,key,id,false,resuming=>{
@@ -2161,13 +2161,13 @@ const collection=[
   ['Rose tee',1083,562,396,416,218,170,1.12]
 ]
 const optional=src=>decode(src).catch(()=>null)
-Promise.all([optional('sunroom.png'),optional('muse.png'),optional('collection.png'),
+Promise.all([optional('sunroom.png'),optional('muse-shorts.png'),optional('collection.png'),
   loadHanger().catch(()=>null),...models]).then(async ([roomPhoto,muse,sheet,_,...images])=>{
   if(roomPhoto) { rooms[0]=roomPhoto; renderedRoom=-1 }
   drawLocations(null)
   optional('locations.png').then(drawLocations)
   original=person=muse||await optional('model.png')
-  if(person) { person.layer=muse||whiteMatte(person); if(muse) person.sourceId='atelier-muse-v2' }
+  if(person) { person.layer=muse||whiteMatte(person); if(muse) person.sourceId='atelier-muse-shorts-v3' }
   models.splice(0,3,...images)
   collection.forEach(([name,x,y,w,h,span,fitWidth,weight],i)=>{
     const image=sheet?canvas(w,h):sample(['#c6ad94','#eee9dc','#59543a','#baa78e','#393837','#b57f76'][i])
