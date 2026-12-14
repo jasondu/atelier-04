@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>ATELIER / 04</title>
+<style>
+*{box-sizing:border-box}html,body{overscroll-behavior:none}body{margin:0;background:#ebe9e3;color:#20201e;font:12px Arial,sans-serif;overflow:hidden}
+button,input,textarea{font:inherit;color:inherit}button{cursor:pointer;border:0;background:none;padding:12px;font-weight:600;letter-spacing:1px}
+button:hover,button.active{color:#bd4021}button:focus-visible{outline:2px solid #bd4021}
+header,footer{position:absolute;left:0;width:100%;display:flex;align-items:center;justify-content:space-between;padding:0 5vw}
+header{top:env(safe-area-inset-top);height:70px}strong{font-size:24px;letter-spacing:-1.6px}small{font:10px monospace;letter-spacing:1px}
+header button{min-height:44px;padding:8px 4px}#backdrop{font-size:11px;letter-spacing:0;margin-left:auto}
+#modelBtn{margin:0 10px} .shoot #modelBtn{margin-left:auto}
+#capture{position:absolute;pointer-events:none}
+@media(max-width:375px){header strong{font-size:18px}#modelBtn{margin:0 4px}header button{letter-spacing:0}}
+main{position:relative;height:100dvh;overflow:hidden}
+.stage{position:absolute;inset:0;width:100%;height:100%;transition:transform .65s;transform-origin:50% 80%}
+#rail{position:absolute;top:calc(74px + env(safe-area-inset-top));width:100%;transition:transform .65s cubic-bezier(.6,0,.2,1);height:155px}
+#rail:before{content:"";position:absolute;top:9px;width:100%;height:7px;background:linear-gradient(#555,#fff 38%,#aaa 65%,#555);box-shadow:0 4px 6px #0002}
+#rack{touch-action:none;overscroll-behavior:contain;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;display:flex;overflow-x:auto;scrollbar-width:none;height:100%;padding:0 5vw;gap:6px}
+.item{flex:none;position:relative;width:clamp(82px,14vh,130px);height:100%;padding:0;touch-action:none;transform-origin:50% 9%;user-select:none}
+.item{cursor:grab}.item:active{cursor:grabbing}.item:disabled{pointer-events:none}.item canvas{display:block;width:100%;height:100%;pointer-events:none;transform-origin:50% 8%;filter:drop-shadow(1px 3px 2px #37271920)}
+.item[aria-pressed=true]:after{content:"";position:absolute;bottom:0;left:42%;width:16%;height:2px;background:#983e25}
+.pending{animation:pulse .7s infinite alternate}
+@keyframes pulse{to{opacity:.35}}
+#ghost{z-index:10;position:fixed;pointer-events:none;transform-origin:50% 5%;filter:drop-shadow(0 12px 10px #0003)}
+footer{bottom:0;height:86px;background:#f5f4ef;border-top:1px solid #0002;padding-bottom:env(safe-area-inset-bottom)}
+.dark{background:#21211f;color:white;padding:15px 18px}
+.dark:hover{color:#ffd7bf}
+@media(max-width:390px){strong{font-size:21px}}
+@media(prefers-reduced-motion:reduce){main *{transition:none!important;animation:none!important}}
+.shoot #rail{transform:translateY(calc(-170% - env(safe-area-inset-top)));visibility:hidden;transition:transform .65s,visibility 0s .65s}
+main:not(.shoot) .studio,.shoot .edit:not(footer),[hidden]{display:none}
+dialog{width:min(410px,94vw);background:#f8f7f1ed;backdrop-filter:blur(20px);padding:22px;border:none;color:inherit}
+dialog::backdrop{background:#16151044}h2{margin:5px 0 20px;letter-spacing:-1px}
+.close{float:right}input,textarea{width:100%;border:none;background:#fff;padding:12px;margin:7px 0 14px}
+#pad:not([hidden]){display:block;width:min(100%,38dvh);margin:auto;aspect-ratio:1;background:white}
+label[for]{cursor:pointer;text-decoration:underline}
+@media(max-height:720px){#rail{height:120px;top:calc(60px + env(safe-area-inset-top))}header{height:58px}.item{width:82px}}
+#modelDialog p{line-height:1.7}
+#modelDialog label{display:inline-block}
+#save:disabled{opacity:.6}
+@media(max-height:500px) and (orientation:landscape){
+  header{height:44px}strong{font-size:18px}
+  #rail{top:44px;height:80px}.item{width:60px}
+}
+</style>
+<link rel="stylesheet" href="atelier.css?v=23">
+<main class="loading">
+<canvas class="stage" id="scene"></canvas><canvas class="stage" id="person"></canvas><canvas class="stage" id="look"></canvas>
+<canvas id="curtain" class="stage" hidden aria-hidden="true"></canvas>
+<canvas id="light" width="600" height="1080" hidden aria-hidden="true"></canvas>
+<div class="stage" style="pointer-events:none"><canvas id="capture" hidden></canvas></div>
+<header><strong>ATELIER / 04</strong><output hidden aria-live="polite"></output><button id="back" class="studio" aria-label="返回试衣">← 返回试衣</button><button id="options" class="edit" aria-label="工作室设置" aria-expanded="false" aria-controls="menu">···</button></header>
+<div id="menu" hidden><button class="edit" id="backdrop" title="切换试衣背景">背景 · 石灰岩</button><button class="edit" id="clearLook">清空搭配</button><button id="modelBtn">模特 ↗</button><button id="key">KEY ↗</button></div>
+<div id="rail"><div id="rack">
+  <button id="add" aria-haspopup="dialog" aria-controls="desk" aria-label="点击空衣架提取衣服">
+    <canvas id="emptyHook" width="360" height="270" aria-hidden="true"></canvas>
+    <span id="extractTip" aria-live="polite">点击提取衣服</span>
+  </button>
+</div>
+<div id="dots" aria-hidden="true"></div>
+</div>
+<aside class="idle">
+<button id="progress" aria-live="polite" disabled>下拉或轻点试穿</button>
+<button id="studioRedo" hidden>重新生成 ↻</button></aside>
+<div id="caption">AI写真 · 姿势与背景选择</div>
+<div id="director" inert>
+  <section aria-labelledby="poseTitle"><h2 id="poseTitle">人物姿势</h2><div class="strip" id="poses"></div></section>
+  <section aria-labelledby="sceneTitle"><h2 id="sceneTitle">更换背景</h2><div class="strip" id="scenes"></div></section>
+  <button id="save">生成最终写真</button>
+</div>
+<footer class="edit">
+<button id="undoLook" hidden aria-label="撤销上一次试穿" title="撤销上一次试穿"><svg viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" d="M9 4 3 10l6 6M3 10h10q8 0 8 9"/></svg></button>
+<button id="restoreLook" hidden aria-label="还原当前模特的初始穿搭" title="还原初始穿搭"><svg viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" d="M4 5v14M20 5 7 12l13 7Z"/></svg></button>
+<button id="redo" hidden aria-label="重新生成试穿" title="重新生成试穿"><svg viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" d="M20 10A8.2 8.2 0 1 0 19.5 15M20 4.5V10H14.5"/></svg></button>
+<button id="shoot" aria-label="进入棚拍"><svg viewBox="0 0 24 24"><path d="M2 7H7L9 4H15L17 7H22V20H2Z"/><circle cx="12" cy="13" r="4"/></svg></button>
+<button id="quickSave" aria-label="保存当前试衣海报"><svg viewBox="0 0 24 24"><path d="M3 3H17L21 7V21H3ZM7 3V10H16V3M7 21V14H17V21M13 5V8"/></svg></button>
+</footer>
+
+</main>
+<dialog id="kindDialog" aria-labelledby="kindTitle">
+<button class="close" aria-label="取消分类">✕</button><h2 id="kindTitle">这件衣服穿在哪一层？</h2>
+<canvas id="kindImage" width="240" height="240"></canvas>
+<p>这件衣服还没有分类。选择后继续试穿，本机将记住选择。整套会替换当前全部搭配。</p>
+<div id="kindChoices">
+<button data-kind="top">上衣 / 内搭</button><button data-kind="outer">外套</button>
+<button data-kind="pants">裤子</button><button data-kind="skirt">半裙</button>
+<button data-kind="dress">连衣裙</button><button data-kind="set">整套</button>
+</div>
+</dialog>
+<dialog id="modelDialog">
+<button class="close">✕</button><h2>MODEL / 模特</h2>
+<p id="identity">默认 · AI 写实模特</p>
+<p>上传一张获授权的单人成人照，自拍、半身或全身都可以。建议五官清晰，背景不限。</p>
+<label class="dark" for="portrait">选择人物照</label><input hidden id="portrait" type="file" accept="image/*">
+<section id="portraitPanel" hidden>
+<img id="portraitPreview" alt="所选人物照">
+<fieldset id="measurements">
+<label>身高 <strong id="heightReadout">170 cm</strong>
+<input type="range" id="modelHeight" min="130" max="220" step="1" value="170" aria-label="身高（厘米）"></label>
+<label>体重 <strong id="weightReadout">60 kg</strong>
+<input type="range" id="modelWeight" min="30" max="200" step="1" value="60" aria-label="体重（公斤）"></label>
+</fieldset>
+<p>身高、体重用于估算身形。确认生成后，数值和照片会发送给 Kie，照片链接公开约一小时。同图同参数命中缓存免费，调整后重新生成会消耗额度。</p>
+<button class="dark" id="makeModel">生成全身模特</button>
+<button id="localModel">本地演示 · 直接使用全身照</button>
+</section>
+<p id="modelStatus" role="status"></p>
+<button id="classic">经典模特</button><button id="resetModel">恢复默认</button>
+</dialog>
+<dialog id="settings">
+<button class="close">✕</button><h2>KEY / 连接设置</h2>
+<label>KIE.AI API KEY<input id="secret" type="password" autocomplete="off" placeholder="留空使用本地演示"></label>
+<label>WORKER URL<input id="endpoint" type="url" placeholder="https://…workers.dev"></label>
+<p>密钥保存在此浏览器，仅填写可信的 Worker 地址。配置后，换衣自动试穿，棚拍按快门生成，首次生成和重新生成消耗额度。成片在服务器按密钥分开保存，使用相同密钥可复用。参考图含模特照片，将公开托管约一小时并发送至 Kie。</p>
+<button class="dark" id="apply">保存设置</button>
+</dialog>
+<dialog id="desk">
+<button class="close">✕</button><h2>01 / 提取衣服</h2>
+<div id="photoForm">
+<p id="deskStatus" role="status"></p>
+<input id="file" aria-label="选择穿搭照片" type="file" accept="image/png,image/jpeg,image/webp">
+<canvas hidden id="pad" width="768" height="768" aria-label="照片预览"></canvas>
+<button hidden id="clear">移除照片</button>
+<div id="splitPanel" hidden>
+<section id="pieceEditor">
+<button id="inspect">重新识别</button><button id="addPiece">＋ 补充漏识别的单品</button>
+<div id="pieces"></div>
+<p id="inspectStatus" role="status"></p>
+</section>
+<label hidden id="fallback"><input style="width:auto" type="checkbox" id="individual"> 对异常单品逐件补提（另计额度）</label>
+<p id="estimate" aria-live="polite"></p>
+<textarea id="spec" maxlength="300" placeholder="补充提取要求（可选）"></textarea>
+<label><input style="width:auto" id="drape" type="checkbox"> AI 悬挂细节（每件最多额外生成 1 张）</label></div><button class="dark" id="generate">提取并挂入衣轨 ↑</button>
+</div>
+<p id="batchStatus" role="status"></p>
+<details hidden id="timings" style="margin:10px 0;color:#534d44;line-height:1.8;font-variant-numeric:tabular-nums">
+<summary style="cursor:pointer">耗时明细</summary><div style="white-space:pre-line"></div>
+</details>
+<div id="savedLooks"></div>
+</dialog>
+<script src="config.js"></script><script src="app.js?v=28"></script>
+<style>body>*:not(#test){display:none!important}#test{display:flex;align-items:center;justify-content:center;height:100dvh;gap:20px;flex-direction:column}#test img{max-height:82dvh;max-width:90vw}#test a{color:inherit}</style>
+<section id="test"><button id="trial">生成一张 · 170 cm / 60 kg</button><span id="phase"></span><img id="sample" hidden><a id="take" hidden download="Atelier-170.png">下载原图</a></section>
+<script>
+$('#trial').onclick=async e=>{
+ e.target.disabled=true
+ const tell=t=>$('#phase').textContent=t
+ try {
+ if(!enabled() || worker!==window.ATELIER_WORKER) return tell('请检查工作室配置')
+ tell('准备参考图')
+ const data=jpeg(await decode('muse.png'))
+ const prompt=modelPrompt+' Target stature 170 cm and weight 60 kg. Aim for a realistic tall-looking adult fashion silhouette about 7.6 head lengths tall, with natural long legs, a defined natural waist, relaxed open shoulders and an elongated neck. Maintain a healthy realistic build, anatomically correct joints, natural head size and the same recognizable facial identity. Camera at waist height, level, no foreshortening. No numbers.'
+ const id='model-'+await fingerprint('fashion-test-170:'+prompt+data)
+ const blob=await job('model',[data],prompt,worker,key,id,false,()=>tell('上传样图'),undefined,tell)
+ const src=URL.createObjectURL(blob)
+ $('#sample').src=src
+ $('#take').href=src
+ $('#sample').hidden=$('#take').hidden=false
+ e.target.hidden=true
+ tell(blob.hit?'缓存':'生成完成 · 170 cm / 60 kg')
+ }catch(err){tell(err.stage||'处理失败')}
+}
+</script>
+</html>
