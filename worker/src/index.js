@@ -10,17 +10,21 @@ function diagnostic(code, message='') {
   const reasons = [
     [/credit|balance|insufficient|payment/i,'额度不足'],
     [/unauth|api.?key|token|authentication/i,'密钥验证失败'],
-    [/download|fetch image|image url|image_url|access.*image/i,'参考图读取失败'],
+    [/moderation|prohibited|blocked|unsafe|sensitive|policy|safety|violation|nsfw|restricted|审核|违规|敏感/i,'内容审核'],
+    [/download|fetch image|image url|image_url|access.*image|unreachable|not accessible|could not load|下载|无法访问/i,'参考图读取失败'],
+    [/jpeg|webp|file type|mime|file format|image format|格式/i,'图片格式不支持'],
+    [/file size|too large|dimensions|too small|pixels|尺寸|过大/i,'图片尺寸或大小不符'],
+    [/transparent|background|背景|透明/i,'背景参数冲突'],
+    [/prompt|提示词/i,'提示词校验失败'],
+    [/image|photo|picture|图片|参考图/i,'参考图校验失败'],
     [/aspect.ratio/i,'画幅参数'],
-    [/transparent|background/i,'背景参数'],
     [/resolution/i,'分辨率参数'],
     [/model/i,'模型参数或权限'],
     [/limit|too many/i,'请求限流'],
-    [/policy|safety|sensitive/i,'内容审核'],
     [/timeout/i,'生成超时'],
     [/invalid|parameter|required|input/i,'输入参数']
   ]
-  const reason = reasons.find(([re])=>re.test(message))?.[1] || '服务异常'
+  const reason = reasons.find(([re])=>re.test(message))?.[1] || (Number(code)===422?'请求未通过校验':'服务异常')
   return 'Kie ' + (/^[0-9]{3,6}$/.test(code) ? code : '') + ' ' + reason
 }
 
@@ -217,7 +221,12 @@ async function route(request, env, ctx) {
     return json({error:'Kie '+response.status+' '+kind},502)
   }
   if (!result || typeof result!=='object') return json({error:'Kie 响应为空'},502)
-  if (!response.ok || Number(result.code) !== 200) return json({ error: diagnostic(result.code || response.status,result.msg || result.message) }, 502)
+  if (!response.ok || Number(result.code) !== 200) {
+    const code=result.code || response.status
+    const reason=[result.msg,result.message,result.error?.message,result.error,result.data?.message,
+      result.data?.msg,result.data?.failMsg,result.data].filter(v=>typeof v==='string').join(' ')
+    return json({error:diagnostic(code,reason),upstreamStatus:response.status},502)
+  }
   if (!result.data) return json({error:'Kie 缺少任务信息'},502)
   if (!status) {
     const taskId=result.data.taskId
