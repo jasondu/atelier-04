@@ -1716,7 +1716,7 @@ $('#classic').onclick=async()=>{
   switchPerson(classic)
   $('#identity').textContent='经典模特 · 可复用旧版试穿'
 }
-const modelPrompt=`Use this single adult portrait as identity reference. Create one photorealistic full-length fitting model, preserving exact facial features, age, skin tone, hair and distinctive physical features. Infer missing anatomy naturally. Ignore source background, pose, selfie distortion, phone and outfit. Dress in a plain fitted taupe crew-neck T-shirt and straight light beige jeans. Neutral expression facing camera, upright relaxed symmetric stance, arms slightly away from torso, fingers visible, bare feet flat slightly apart. Entire crown to soles visible with small margins, centered, level 70mm camera, diffuse daylight from right. Transparent alpha PNG, no props, floor, shadows or text. If transparency unavailable use pure white.`
+const modelPrompt=`Use this single adult portrait as identity reference. Create one photorealistic full-length fitting model, preserving exact facial features, age, skin tone, hair and distinctive physical features. Infer missing anatomy naturally. Replace the original pose and outfit, correcting selfie distortion. Dress in a plain fitted taupe crew-neck T-shirt and straight light beige jeans. Neutral expression facing camera, upright relaxed symmetric stance, arms slightly away from torso, fingers visible, bare feet flat slightly apart. Entire crown to soles visible with small margins, centered, level 70mm camera, diffuse daylight from right. No props or lettering.`
 const modelDialog=$('#modelDialog'), modelStatus=$('#modelStatus'), makeModel=$('#makeModel')
 const measurements=$('#measurements'), modelHeight=$('#modelHeight'), modelWeight=$('#modelWeight')
 function showMeasurements() {
@@ -1770,16 +1770,18 @@ makeModel.onclick=async()=>{
   if(!enabled()) return $('#key').onclick()
   const active=()=>current===selection && modelDialog.open
   const height=Number(modelHeight.value), weight=Number(modelWeight.value)
-  const prompt=modelPrompt+' '+stance+' Target adult stature: '+height+' cm, weight: '+weight+' kg. Reflect these measurements in realistic body proportions, build and natural weight distribution. Keep identity intact. Do not print measurements.'
+  const prompt=modelPrompt+' Target adult stature: '+height+' cm, weight: '+weight+' kg. Reflect these measurements in realistic body proportions, build and natural weight distribution. Keep identity intact. Do not print measurements.'
   measurements.disabled=makeModel.disabled=true
   modelStatus.textContent='正在查找已生成的模特…'
   try {
     const id='model-'+await fingerprint('portrait-v2:'+height+':'+weight+':'+current.data)
     if(!active()) return
+    const progress=text=>{if(active()) modelStatus.textContent=text}
     const blob=await job('model',[current.data],prompt,worker,key,id,false,resuming=>{
-      if(active()) modelStatus.textContent=resuming?'正在恢复生成任务…':'正在生成全身模特… 可稍后用同一照片和参数查看'
-    })
+      progress(resuming?'正在恢复生成任务…':'正在上传人物照…')
+    },undefined,progress)
     if(!active()) return
+    progress('正在处理模特轮廓…')
     const body=await cutout(blob,true)
     if(!active()) return
     body.sourceId=id+'-'+(blob.revision||await fingerprint(await blob.arrayBuffer()))
@@ -1787,7 +1789,7 @@ makeModel.onclick=async()=>{
     switchPerson(body,true)
     toast(blob.hit?'已复用全身模特':blob.unsaved?'模特已生成，未能缓存':'全身模特已就绪')
   } catch(error) {
-    if(active()) modelStatus.textContent=error.stage?error.stage+'，请稍后重试':'无法处理生成结果，请换一张清晰单人照'
+    if(active()) modelStatus.textContent=error.stage||'无法处理生成结果，请换一张清晰单人照'
   } finally {
     if(current===selection) measurements.disabled=makeModel.disabled=false
   }
@@ -1825,7 +1827,7 @@ async function recoverJobs() {
   }
   if(recovered) toast('已恢复 '+recovered+' 张成片，可重新选择查看')
 }
-async function job(mode,images,prompt,base,token,cacheId,force=false,onMiss=()=>{},clock) {
+async function job(mode,images,prompt,base,token,cacheId,force=false,onMiss=()=>{},clock,progress=()=>{}) {
   const fail=stage=>{throw Object.assign(Error(),{stage})}
   const detail=message=>typeof message==='string' && /^Kie [0-9 ]{0,7}[一-龥]+$/.test(message)?message:''
   async function api(path,body) {
@@ -1837,7 +1839,10 @@ async function job(mode,images,prompt,base,token,cacheId,force=false,onMiss=()=>
     }).catch(()=>fail(stage+'网络异常'))
     if(!response.ok) {
       const data=await response.json().catch(()=>({}))
-      fail(stage+' '+(detail(data.error)||'HTTP '+response.status))
+      const http=data?.upstreamStatus
+      const received=mode==='model' && Number.isInteger(http) && http>=100 && http<=599
+      const suffix=received?'（上游 HTTP '+http+'）'+(stage==='创建'?' · 未收到任务编号':''):''
+      fail(stage+' '+(detail(data?.error)||'HTTP '+response.status)+suffix)
     }
     if(response.status===204) return null
     if(response.headers.get('content-type')?.startsWith('image/')) {
@@ -1885,6 +1890,20 @@ async function job(mode,images,prompt,base,token,cacheId,force=false,onMiss=()=>
         }
         return (await api('upload',{dataUrl})).url
       }))
+      if(mode==='model') {
+        progress('正在确认人物照可读取…')
+        const ref=imageUrls[0]
+        if(typeof ref!=='string' || !ref.startsWith(new URL(base).origin+'/image/')) fail('照片地址异常，未提交生成')
+        // Only retry the public read, never the paid create request.
+        for(let attempt=0;attempt<2;attempt++) {
+          const r=await fetch(ref,{method:'HEAD',credentials:'omit',redirect:'error',cache:'no-store',
+            signal:AbortSignal.timeout(6000)}).catch(()=>null)
+          if(r?.ok && /^image\/(jpeg|png)\b/i.test(r.headers.get('content-type')) && r.headers.get('content-length')!=='0') break
+          if(attempt) fail('人物照暂时无法读取，未提交生成')
+          await wait(750)
+        }
+        progress('正在向 Kie 提交生成请求…')
+      }
       clock?.stage('创建任务')
       const created=await api('atelier/create',{mode,imageUrls,prompt,cacheId})
       taskId=created.taskId
@@ -1894,6 +1913,7 @@ async function job(mode,images,prompt,base,token,cacheId,force=false,onMiss=()=>
         catch { toast('本机无法保存任务，请保持页面打开') }
       }
     }
+    progress('已取得任务编号 · 正在生成全身模特…')
     clock?.stage('AI 提取与等待结果')
     const start=performance.now()
     for(let i=0;i<90;i++) {
