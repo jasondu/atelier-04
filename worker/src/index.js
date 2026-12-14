@@ -86,7 +86,7 @@ async function inspectOutfit(body,owner,env,origin) {
   return json({items})
 }
 
-async function route(request, env) {
+async function route(request, env, ctx) {
   const url = new URL(request.url)
   const path = url.pathname
   const get = request.method === 'GET'
@@ -132,8 +132,9 @@ async function route(request, env) {
     const prefix='looks:v1:'+await digest(owner)+':'
     const sheet=prefix+'sheet-'+await digest(JSON.stringify(['sheet-v1',...ids]))
     const dest=prefix+'garment-'+ids[index]
-    if(!await env.IMAGES.get(sheet,'stream')) return invalid()
-    if(await env.IMAGES.get(dest,'stream')) return json({saved:true})
+    const [original,existing]=await Promise.all([env.IMAGES.get(sheet,'stream'),env.IMAGES.get(dest,'stream')])
+    if(!original) return invalid()
+    if(existing) return json({saved:true})
     let bytes
     try {bytes=Uint8Array.from(atob(dataUrl.slice(22)),c=>c.charCodeAt(0))} catch {return invalid()}
     if(bytes.length<45) return invalid()
@@ -239,41 +240,47 @@ async function route(request, env) {
   const link = JSON.parse(resultJson).resultUrls[0]
   if (!/^https:\/\//.test(link)) return invalid()
   // Only fetch a result supplied by Kie. Keep canvas pixels readable across origins.
+  const downloadStart=Date.now()
   const file = await fetch(link, { redirect: 'manual', signal: AbortSignal.timeout(20000) })
   const type = file.headers.get('content-type') || ''
   if (!file.ok || !/^image\/(png|jpeg|webp)\b/.test(type)) return json({ error: 'Invalid output' }, 502)
   if (storage) {
     const bytes=await file.arrayBuffer()
     if (!bytes.byteLength) return json({error:'Empty image'},502)
-    const revision=await digest(url.searchParams.get('taskId'))
+    const storeStart=Date.now()
+    const revision=await digest(taskId)
     const headers={'Content-Type':type,'X-Atelier-Version':revision}
     try {
       const active=await env.IMAGES.get(pending)
       if(active && active!==taskId) return json({error:'Kie 任务已更新'},409)
       await env.IMAGES.put(storage, bytes, {metadata:{type,revision}})
-      await finish().catch(()=>{})
+      // Only housekeeping can run after delivery. Piece uploads require a durable sheet.
+      const cleanup=finish().catch(()=>{})
+      if(ctx?.waitUntil && /^(sheet|garment)-/.test(cacheId)) ctx.waitUntil(cleanup)
+      else await cleanup
     } catch {
       headers['X-Atelier-Storage']='failed'
     }
+    headers['X-Atelier-Result-Ms']=(storeStart-downloadStart)+','+(Date.now()-storeStart)
     return new Response(bytes,{headers})
   }
   return new Response(file.body, { headers: { 'Content-Type': type } })
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const origin = request.headers.get('Origin')
     if (origin && origin !== env.SITE_ORIGIN) return new Response(null, { status: 403 })
     let response
     try {
-      response = request.method === 'OPTIONS' ? new Response(null, { status: 204 }) : await route(request, env)
+      response = request.method === 'OPTIONS' ? new Response(null, { status: 204 }) : await route(request, env, ctx)
     } catch (error) {
       const reason = {TypeError:'请求格式异常',RangeError:'请求超限',SyntaxError:'解析失败',ReferenceError:'运行环境异常'}[error.name] || '代理异常'
       response = json({ error:'Kie '+reason },502)
     }
     const headers = response.headers
     headers.set('Access-Control-Allow-Origin', env.SITE_ORIGIN)
-    headers.set('Access-Control-Expose-Headers','X-Atelier-Version, X-Atelier-Storage')
+    headers.set('Access-Control-Expose-Headers','X-Atelier-Version, X-Atelier-Storage, X-Atelier-Result-Ms')
     headers.set('Access-Control-Allow-Headers', 'Content-Type, X-Kie-Api-Key')
     headers.set('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
     headers.set('X-Content-Type-Options', 'nosniff')
