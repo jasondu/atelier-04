@@ -715,6 +715,45 @@ function restoredKind(id) {
   return id.startsWith('a719c0d')?kindCodes[Number(id[7])]:localKind(id)
 }
 const pieces=$('#pieces'), inspect=$('#inspect'), generate=$('#generate')
+// Only stage names and durations live in the UI. Never log photos, keys or URLs.
+let activeTiming, inspectRows=[]
+function measureStages(inspect,display) {
+  const panel=$('#timings'), rows=inspect?[]:inspectRows.slice()
+  const started=performance.now()
+  let label='', since=started, timer
+  const seconds=ms=>(ms/1000).toFixed(2)+'s'
+  const render=()=>{
+    if(activeTiming!==clock) return
+    panel.hidden=false
+    panel.querySelector('div').textContent=rows.join('\n')
+    if(label) display(label,Math.floor((performance.now()-since)/1000))
+  }
+  function record(name,ms) {
+    rows.push(name+' · '+seconds(ms))
+    render()
+  }
+  function stage(next) {
+    const now=performance.now()
+    if(label) rows.push(label+' · '+seconds(now-since))
+    label=next
+    since=now
+    render()
+  }
+  function stop(name) {
+    clearInterval(timer)
+    stage('')
+    if(name) record(name,performance.now()-started)
+    if(activeTiming===clock && inspect) inspectRows=rows.slice()
+  }
+  const clock={stage,record,stop,current:()=>activeTiming===clock}
+  activeTiming=clock
+  timer=setInterval(render,1000)
+  return clock
+}
+// The preview is immutable until clearPad. Reuse the exact JPEG used by inspection.
+function draftJPEG() {
+  return pad.jpeg ??= pad.toDataURL('image/jpeg',.92)
+}
 let draftVersion=0, identifying=false, reading=false, photoUpload
 // Reuse the public reference within its one-hour lifetime, never across accounts.
 async function outfitURL(data,base,token,upload) {
@@ -768,6 +807,9 @@ function addRow(kind='top',label='') {
   pieces.append(row)
 }
 function resetPieces() {
+  activeTiming=null
+  inspectRows=[]
+  $('#timings').hidden=true
   draftVersion++
   reading=identifying=false
   $('#fallback').hidden=true
@@ -796,7 +838,8 @@ async function identifyPhoto(){
   retryGroup=null
   $('#batchStatus').textContent=''
   identifying=true
-  status.textContent='正在识别单品…'
+  const clock=measureStages(true,(label,t)=>{status.textContent=label+' · '+t+'s'})
+  clock.stage('准备照片')
   resetFallback()
   let stage='上传照片'
   async function post(path,body) {
@@ -813,9 +856,12 @@ async function identifyPhoto(){
     return data
   }
   try {
-    const url=await outfitURL(pad.toDataURL('image/jpeg',.92),base,token,body=>post('upload',body))
+    const jpegData=draftJPEG()
+    clock.stage('上传或复用照片')
+    const url=await outfitURL(jpegData,base,token,body=>post('upload',body))
     if(ticket!==draftVersion) return
     stage='识别服装'
+    clock.stage('正在识别单品')
     const {items}=await post('atelier/inspect',{imageUrl:url})
     if(ticket!==draftVersion) return
     stage='读取清单'
@@ -827,6 +873,7 @@ async function identifyPhoto(){
     const reason=error.detail||(error.name==='TimeoutError'?'请求超时':stage==='读取清单'?'清单格式异常':'网络异常')
     if(ticket===draftVersion) status.textContent=stage+'失败 · '+reason+'。可重试或手动补充。'
   } finally {
+    clock.stop('选图识别合计')
     if(ticket===draftVersion) {identifying=false;estimate()}
   }
 }
@@ -942,10 +989,19 @@ async function garmentCache(id,base,token) {
   return response.blob()
 }
 async function savePiece(crop,ids,index,base,token) {
+  const dataUrl=await new Promise((resolve,reject)=>{
+    crop.toBlob(blob=>{
+      if(!blob) return reject(Error())
+      const reader=new FileReader()
+      reader.onload=()=>resolve(reader.result)
+      reader.onerror=reject
+      reader.readAsDataURL(blob)
+    },'image/png')
+  })
   const response=await fetch(base+'/api/atelier/piece',{
     method:'POST',redirect:'error',signal:AbortSignal.timeout(30000),
     headers:{'Content-Type':'application/json','X-Kie-Api-Key':token},
-    body:JSON.stringify({ids,index,dataUrl:crop.toDataURL('image/png')})
+    body:JSON.stringify({ids,index,dataUrl})
   })
   if(!response.ok) throw Error()
 }
@@ -954,7 +1010,7 @@ function sheetPrompt(batch,spec) {
   return 'Make ONE transparent PNG catalog sprite sheet. Exactly '+batch.length+' individual garments, each centered in its own equal-width column, ONE horizontal row. Mandatory left-to-right order: '+order+'. Exclude all other items. Front-facing upright flat lay, sleeves down. Fit each complete garment independently to its column, aligned at the top, with generous fully transparent gaps on every side. Never touch, overlap or crop. Maintain original colors, wash, texture, print, cut, sleeve and hem lengths. Reconstruct hidden areas naturally. No people, accessories, hangers, text labels, shadows, lines, grid or background. Notes: '+spec
 }
 const sheetKey=async ids=>'sheet-'+await fingerprint(JSON.stringify(['sheet-v1',...ids]))
-async function sheetPieces(batch,data,spec,base,token,recover=false) {
+async function sheetPieces(batch,data,spec,base,token,recover=false,clock) {
   const ids=batch.map(i=>i.sourceId), id=await sheetKey(ids)
   const marker='atelier.split.'+await fingerprint(JSON.stringify([base,token]))+'.'+id
   if(!recover) {
@@ -962,19 +1018,37 @@ async function sheetPieces(batch,data,spec,base,token,recover=false) {
   }
   const blob=recover
     ? await job('sheet',null,'',base,token,id)||await garmentCache(id,base,token)
-    : await job('sheet',[data],sheetPrompt(batch,spec),base,token,id)
+    : await job('sheet',[data],sheetPrompt(batch,spec),base,token,id,false,undefined,clock)
   if(!blob) return
+  clock?.stage('分离 '+batch.length+' 件单品')
   let crops
   try {crops=await splitSheet(blob,batch.length)}
   catch {crops=Array(batch.length).fill(null)}
-  let saved=true
+  const indices=[]
   for(const [i,crop] of crops.entries()) {
     if(!crop) {batch[i].invalid=true;continue}
     batch[i].image=fitGarment(crop,2,2,crop.width-4,crop.height-4)
-    try { await savePiece(crop,ids,i,base,token) }
-    catch {saved=false;batch[i].unsaved=true}
+    indices.push(i)
   }
-  if(saved) {try {localStorage.removeItem(marker)} catch {}}
+  // The marker survives a closed tab. Recovery reads the sheet, never creates a job.
+  const save=async()=>{
+    const start=performance.now()
+    const results=await Promise.all(indices.map(async i=>{
+      for(const delay of [0,1200,4000]) {
+        if(delay) await wait(delay)
+        try {await savePiece(crops[i],ids,i,base,token);return true}
+        catch { /* retry the idempotent save only */ }
+      }
+      return false
+    }))
+    const ok=results.every(Boolean)
+    if(ok) {try {localStorage.removeItem(marker)} catch {}}
+    clock?.record('后台保存 '+indices.length+' 件'+(ok?'':'（部分失败）'),performance.now()-start)
+    return ok
+  }
+  if(recover) {
+    if(!await save()) toast('部分单品尚未保存，请稍后重新打开')
+  } else return save
 }
 async function recoverSheets() {
   const prefix='atelier.split.'+await fingerprint(JSON.stringify([worker,key]))+'.'
@@ -996,7 +1070,8 @@ async function recoverSheets() {
 
 let retryGroup
 async function extractBatch() {
-  const list=selectedPieces(), draft=pad.sourceId, data=pad.toDataURL('image/jpeg',.92)
+  const railStart=performance.now()
+  const list=selectedPieces(), draft=pad.sourceId, data=draftJPEG()
   if(!list.length || generate.disabled) return
   const base=worker, token=key, spec=$('#spec').value.trim(), extra=$('#drape').checked && !!hanger
   generating=add.disabled=generate.disabled=true
@@ -1010,9 +1085,15 @@ async function extractBatch() {
   const single=$('#individual').checked
   const failed=[], missing=[]
   let warnings=0, invalid=0, reason=''
-  function progress(text) {
-    status.textContent=$('#extractTip').textContent=generate.textContent=text
-  }
+  const saves=[], drapes=[]
+  let batchLabel=''
+  const clock=measureStages(false,(label,t)=>{
+    status.textContent=batchLabel+label+' · '+t+'s'
+    generate.textContent=label+' · '+t+'s'
+    $('#extractTip').textContent=label
+  })
+  const progress=clock.stage
+  let complete=false
   async function accept(entry) {
     const {sourceId,kind,label,image}=entry
     let item=onRail(sourceId)
@@ -1024,50 +1105,65 @@ async function extractBatch() {
     }
     ready.push(item)
     if(entry.unsaved) warnings++
-    if(extra && !item.hanging) {
-      try {if(!await hangingView(item,base,token)) warnings++}
-      catch {warnings++}
-    }
+    if(extra && !item.hanging) drapes.push(item)
   }
   try {
-    progress('检查已保存单品…')
-    for(const entry of list) {
-      const {kind,label,row}=entry
+    progress('检查已保存单品')
+    // Fetch concurrently but commit in selection order so layers stay deterministic.
+    await Promise.all(list.map(async entry=>{
+      const {kind,label}=entry
       try {
         const hash=await fingerprint(JSON.stringify(['split-v1',draft,kind,label,spec]))
         const id='a719c0d'+kindCodes.indexOf(kind)+hash.slice(8)
         entry.sourceId=id
         if(!onRail(id)) {
           const old=await garmentCache('garment-'+id,base,token)
-          if(!old) {missing.push(entry);continue}
+          if(!old) {entry.missing=true;return}
           entry.image=await cutout(old)
         }
-        await accept(entry)
-      } catch {failed.push(row);reason='读取单品缓存失败'}
+      } catch {entry.failed=true}
+    }))
+    for(const entry of list) {
+      if(entry.failed) {failed.push(entry.row);reason='读取单品缓存失败'}
+      else if(entry.missing) missing.push(entry)
+      else await accept(entry)
     }
     const size=single?1:4
     for(let i=0;i<missing.length;i+=size) {
       const batch=missing.slice(i,i+size)
-      progress('提取第 '+(1+i/size)+' / '+Math.ceil(missing.length/size)+' 批 · '+batch.length+' 件')
+      batchLabel=missing.length>size?'第 '+(1+i/size)+' / '+Math.ceil(missing.length/size)+' 批 · ':''
+      let save
       try {
-        if(batch.length>1) await sheetPieces(batch,data,spec,base,token)
+        if(batch.length>1) save=await sheetPieces(batch,data,spec,base,token,false,clock)
         else {
           const entry=batch[0], {kind,label,sourceId}=entry
           const target='Isolate ONLY the '+targets[kind]+' ('+label+'). Exclude every other garment including overlapping layers. Reconstruct its hidden parts naturally.'
           const prompt=target+' Front-facing catalog flat lay. Preserve exact silhouette, seams, fabric, sleeve and hem length, print and color. Show entire piece centered, waist or collar at top. No person, accessories, props, hanger, text or shadows. Transparent background. Reference notes: '+spec
-          const blob=await job('garment',[data],prompt,base,token,'garment-'+sourceId)
+          const blob=await job('garment',[data],prompt,base,token,'garment-'+sourceId,false,undefined,clock)
+          progress('处理单品')
           entry.image=await cutout(blob)
           entry.unsaved=blob.unsaved
         }
       } catch (error) {
         reason=error.stage||'提取失败'
       }
+      progress('挂入衣轨')
       for(const entry of batch) {
         if(entry.invalid) invalid++
         if(!entry.image) failed.push(entry.row)
         else await accept(entry)
       }
+      if(save) saves.push(save().catch(()=>false))
     }
+    batchLabel=''
+    progress('')
+    clock.record(ready.length?'点击提取至上架（'+ready.length+' 件）':'提取用时',performance.now()-railStart)
+    for(const item of drapes) {
+      progress('生成悬挂细节')
+      try {if(!await hangingView(item,base,token)) warnings++}
+      catch {warnings++}
+    }
+    complete=true
     $('#fallback').hidden=!invalid
     $('#individual').checked=false
     const failures=failed.length
@@ -1082,6 +1178,16 @@ async function extractBatch() {
     showGroups()
     if(!$('#desk').open) toast(status.textContent+' · 点击空衣架查看')
   } finally {
+    clock.stop(!complete?'提取中断':drapes.length?'含悬挂细节合计':'')
+    if(saves.length) {
+      const summary=status.textContent
+      status.textContent=summary+' · 后台保存中'
+      Promise.all(saves).then(results=>{
+        const ok=results.every(Boolean)
+        if(clock.current()) status.textContent=summary+(ok?' · 单品已保存':' · 部分保存失败，重新打开时重试')
+        if(!ok && token===key && base===worker) toast('部分保存失败，重新打开时重试')
+      })
+    }
     form.inert=false
     savedLooks.hidden=false
     if($('#desk').open) (failed.length?status:savedLooks.firstChild || status).scrollIntoView({block:'nearest'})
@@ -1096,6 +1202,7 @@ function clearPad() {
   $('#deskStatus').textContent=enabled()?'选图后自动识别，可能消耗额度。照片将通过约一小时有效的公开链接发送给 Kie。确认后才会生成。':'本地演示 · 配置 KEY 后可自动识别和拆分单品'
   pen.fillStyle='white'
   pen.fillRect(0,0,768,768)
+  delete pad.jpeg
   delete pad.sourceId
   pad.hidden=$('#clear').hidden=generate.hidden=true
   $('#spec').value=$('#file').value=''
@@ -1718,7 +1825,7 @@ async function recoverJobs() {
   }
   if(recovered) toast('已恢复 '+recovered+' 张成片，可重新选择查看')
 }
-async function job(mode,images,prompt,base,token,cacheId,force=false,onMiss=()=>{}) {
+async function job(mode,images,prompt,base,token,cacheId,force=false,onMiss=()=>{},clock) {
   const fail=stage=>{throw Object.assign(Error(),{stage})}
   const detail=message=>typeof message==='string' && /^Kie [0-9 ]{0,7}[一-龥]+$/.test(message)?message:''
   async function api(path,body) {
@@ -1734,6 +1841,15 @@ async function job(mode,images,prompt,base,token,cacheId,force=false,onMiss=()=>
     }
     if(response.status===204) return null
     if(response.headers.get('content-type')?.startsWith('image/')) {
+      if(clock) {
+        const timing=response.headers.get('X-Atelier-Result-Ms')
+        clock.stage('下载成品')
+        if(timing && /^\d+,\d+$/.test(timing)) {
+          const [download,store]=timing.split(',').map(Number)
+          clock.record('  其中 · 服务端取图',download)
+          clock.record('  其中 · 服务端存储',store)
+        }
+      }
       const blob=await response.blob()
       blob.revision=response.headers.get('X-Atelier-Version')
       blob.unsaved=response.headers.get('X-Atelier-Storage')==='failed'||!blob.revision
@@ -1752,6 +1868,7 @@ async function job(mode,images,prompt,base,token,cacheId,force=false,onMiss=()=>
       return null
     }
     if(!taskId && cacheId && !force) {
+      clock?.stage('检查成品缓存')
       const saved=await api('atelier/cache?cache='+cacheId)
       if(saved instanceof Blob) {
         saved.hit=true
@@ -1761,12 +1878,14 @@ async function job(mode,images,prompt,base,token,cacheId,force=false,onMiss=()=>
     }
     onMiss(!!taskId)
     if(!taskId) {
+      clock?.stage('准备参考图')
       const imageUrls=await Promise.all(images.map(async dataUrl=>{
         if(mode==='sheet' || (mode==='garment' && cacheId?.startsWith('garment-a719c0d'))) {
           return outfitURL(dataUrl,base,token,body=>api('upload',body))
         }
         return (await api('upload',{dataUrl})).url
       }))
+      clock?.stage('创建任务')
       const created=await api('atelier/create',{mode,imageUrls,prompt,cacheId})
       taskId=created.taskId
       if(!taskId) fail('未收到任务编号')
@@ -1775,8 +1894,12 @@ async function job(mode,images,prompt,base,token,cacheId,force=false,onMiss=()=>
         catch { toast('本机无法保存任务，请保持页面打开') }
       }
     }
+    clock?.stage('AI 提取与等待结果')
+    const start=performance.now()
     for(let i=0;i<90;i++) {
-      await wait(2000)
+      const elapsed=performance.now()-start
+      // Shorter intervals near typical completion, back off on long jobs.
+      await wait(!clock?2000:elapsed<12000?2500:elapsed<40000?1200:3000)
       const result=await api('atelier/status?taskId='+encodeURIComponent(taskId)+(cacheId?'&cache='+cacheId:''))
       if(result instanceof Blob || result.state==='fail') {
         if(cacheId && !result.unsaved) {
